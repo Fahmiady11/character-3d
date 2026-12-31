@@ -1,0 +1,18 @@
+{
+ "version": 3,
+ "slot": "hair",
+ "bodyHash": "7b8f342e0481",
+ "parts": [
+  {
+   "id": "v2-side-part",
+   "label": "Side part",
+   "file": "v2-side-part.glb",
+   "triangles": 3968,
+   "lod1": 2379,
+   "variants": {
+    "hat": 3904
+   },
+   "normalMaps": 4
+  }
+ ]
+}

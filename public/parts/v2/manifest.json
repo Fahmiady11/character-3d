@@ -1,0 +1,34 @@
+{
+  "version": 3,
+  "slots": [
+    "body",
+    "top",
+    "bottom",
+    "shoes",
+    "outer",
+    "hair",
+    "hat",
+    "glasses",
+    "back",
+    "handheld"
+  ],
+  "coverBodyField": "_vid",
+  "morphs": {
+    "body": [
+      "slender",
+      "muscular",
+      "chubby",
+      "toddler"
+    ],
+    "head": [
+      "oval",
+      "chubby",
+      "square",
+      "heart",
+      "toddler"
+    ],
+    "frame": [
+      "female"
+    ]
+  }
+}

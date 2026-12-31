@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "rig": {
+    "scale": 1,
+    "headHeight": 0.32,
+    "headWidth": 0.35,
+    "headDepth": 0.32,
+    "neckLength": 0.02,
+    "torsoHeight": 0.3,
+    "torsoWidth": 0.25,
+    "torsoDepth": 0.17,
+    "hipWidth": 0.068,
+    "shoulderWidth": 0.05,
+    "upperArm": 0.1,
+    "foreArm": 0.085,
+    "handSize": 0.075,
+    "limbRadius": 0.044,
+    "upperLeg": 0.135,
+    "lowerLeg": 0.125,
+    "ankleHeight": 0.05,
+    "footLength": 0.12,
+    "footWidth": 0.07,
+    "totalHeight": 0.95
+  },
+  "parts": [
+    {
+      "slot": "head",
+      "id": "clay-round",
+      "label": "Round",
+      "file": "head/clay-round.glb",
+      "fallback": "round",
+      "triangles": 3188
+    },
+    {
+      "slot": "head",
+      "id": "clay-square",
+      "label": "Square",
+      "file": "head/clay-square.glb",
+      "fallback": "square",
+      "triangles": 3188
+    },
+    {
+      "slot": "head",
+      "id": "clay-egg",
+      "label": "Egg",
+      "file": "head/clay-egg.glb",
+      "fallback": "egg",
+      "triangles": 3188
+    },
+    {
+      "slot": "head",
+      "id": "clay-bean",
+      "label": "Bean",
+      "file": "head/clay-bean.glb",
+      "fallback": "bean",
+      "triangles": 3188
+    },
+    {
+      "slot": "hair",
+      "id": "clay-short",
+      "label": "Clay short",
+      "file": "hair/clay-short.glb",
+      "fallback": "short",
+      "triangles": 5856
+    },
+    {
+      "slot": "torso",
+      "id": "clay",
+      "label": "Clay",
+      "file": "torso/clay.glb",
+      "fallback": "basic",
+      "triangles": 1076
+    },
+    {
+      "slot": "arms",
+      "id": "clay",
+      "label": "Clay",
+      "file": "arms/clay.glb",
+      "fallback": "basic",
+      "triangles": 1872
+    },
+    {
+      "slot": "hands",
+      "id": "clay-mitten",
+      "label": "Clay mitten",
+      "file": "hands/clay-mitten.glb",
+      "fallback": "mitten",
+      "triangles": 1272
+    },
+    {
+      "slot": "legs",
+      "id": "clay",
+      "label": "Clay",
+      "file": "legs/clay.glb",
+      "fallback": "basic",
+      "triangles": 800
+    },
+    {
+      "slot": "feet",
+      "id": "clay",
+      "label": "Clay",
+      "file": "feet/clay.glb",
+      "fallback": "basic",
+      "triangles": 576
+    },
+    {
+      "slot": "top",
+      "id": "clay-tshirt",
+      "label": "Clay T-shirt",
+      "file": "top/clay-tshirt.glb",
+      "fallback": "tank",
+      "triangles": 3416
+    },
+    {
+      "slot": "bottom",
+      "id": "clay-pants",
+      "label": "Clay pants",
+      "file": "bottom/clay-pants.glb",
+      "fallback": "pants",
+      "triangles": 2484
+    },
+    {
+      "slot": "shoes",
+      "id": "clay-sneakers",
+      "label": "Clay sneakers",
+      "file": "shoes/clay-sneakers.glb",
+      "fallback": "sneakers",
+      "triangles": 2808
+    }
+  ]
+}

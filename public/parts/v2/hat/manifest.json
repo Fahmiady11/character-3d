@@ -1,0 +1,15 @@
+{
+ "version": 3,
+ "slot": "hat",
+ "bodyHash": "7b8f342e0481",
+ "parts": [
+  {
+   "id": "v2-cap",
+   "label": "Baseball cap",
+   "file": "v2-cap.glb",
+   "triangles": 2048,
+   "lod1": 1336,
+   "normalMaps": 4
+  }
+ ]
+}

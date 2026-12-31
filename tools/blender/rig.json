@@ -1,0 +1,278 @@
+{
+  "space": "three: +Y up, faces +Z, left=+X, metres",
+  "proportions": {
+    "height": 1,
+    "bodyWidth": 1,
+    "armLength": 1,
+    "legLength": 1,
+    "headSize": 1
+  },
+  "dims": {
+    "scale": 1,
+    "headHeight": 0.32,
+    "headWidth": 0.35,
+    "headDepth": 0.32,
+    "neckLength": 0.02,
+    "torsoHeight": 0.3,
+    "torsoWidth": 0.25,
+    "torsoDepth": 0.17,
+    "hipWidth": 0.068,
+    "shoulderWidth": 0.05,
+    "upperArm": 0.1,
+    "foreArm": 0.085,
+    "handSize": 0.075,
+    "limbRadius": 0.044,
+    "upperLeg": 0.135,
+    "lowerLeg": 0.125,
+    "ankleHeight": 0.05,
+    "footLength": 0.12,
+    "footWidth": 0.07,
+    "totalHeight": 0.95
+  },
+  "bones": {
+    "Hips": {
+      "name": "mixamorigHips",
+      "parent": null,
+      "position": [
+        0,
+        0.31,
+        0
+      ]
+    },
+    "Spine": {
+      "name": "mixamorigSpine",
+      "parent": "Hips",
+      "position": [
+        0,
+        0.385,
+        0
+      ]
+    },
+    "Spine1": {
+      "name": "mixamorigSpine1",
+      "parent": "Spine",
+      "position": [
+        0,
+        0.46,
+        0
+      ]
+    },
+    "Spine2": {
+      "name": "mixamorigSpine2",
+      "parent": "Spine1",
+      "position": [
+        0,
+        0.535,
+        0
+      ]
+    },
+    "Neck": {
+      "name": "mixamorigNeck",
+      "parent": "Spine2",
+      "position": [
+        0,
+        0.61,
+        0
+      ]
+    },
+    "Head": {
+      "name": "mixamorigHead",
+      "parent": "Neck",
+      "position": [
+        0,
+        0.63,
+        0
+      ]
+    },
+    "LeftShoulder": {
+      "name": "mixamorigLeftShoulder",
+      "parent": "Spine2",
+      "position": [
+        0.025,
+        0.58,
+        0
+      ]
+    },
+    "LeftArm": {
+      "name": "mixamorigLeftArm",
+      "parent": "LeftShoulder",
+      "position": [
+        0.103,
+        0.5575,
+        0
+      ]
+    },
+    "LeftForeArm": {
+      "name": "mixamorigLeftForeArm",
+      "parent": "LeftArm",
+      "position": [
+        0.203,
+        0.5575,
+        0
+      ]
+    },
+    "LeftHand": {
+      "name": "mixamorigLeftHand",
+      "parent": "LeftForeArm",
+      "position": [
+        0.288,
+        0.5575,
+        0
+      ]
+    },
+    "RightShoulder": {
+      "name": "mixamorigRightShoulder",
+      "parent": "Spine2",
+      "position": [
+        -0.025,
+        0.58,
+        0
+      ]
+    },
+    "RightArm": {
+      "name": "mixamorigRightArm",
+      "parent": "RightShoulder",
+      "position": [
+        -0.103,
+        0.5575,
+        0
+      ]
+    },
+    "RightForeArm": {
+      "name": "mixamorigRightForeArm",
+      "parent": "RightArm",
+      "position": [
+        -0.203,
+        0.5575,
+        0
+      ]
+    },
+    "RightHand": {
+      "name": "mixamorigRightHand",
+      "parent": "RightForeArm",
+      "position": [
+        -0.288,
+        0.5575,
+        0
+      ]
+    },
+    "LeftUpLeg": {
+      "name": "mixamorigLeftUpLeg",
+      "parent": "Hips",
+      "position": [
+        0.068,
+        0.31,
+        0
+      ]
+    },
+    "LeftLeg": {
+      "name": "mixamorigLeftLeg",
+      "parent": "LeftUpLeg",
+      "position": [
+        0.068,
+        0.175,
+        0
+      ]
+    },
+    "LeftFoot": {
+      "name": "mixamorigLeftFoot",
+      "parent": "LeftLeg",
+      "position": [
+        0.068,
+        0.05,
+        0
+      ]
+    },
+    "LeftToeBase": {
+      "name": "mixamorigLeftToeBase",
+      "parent": "LeftFoot",
+      "position": [
+        0.068,
+        0.02,
+        0.066
+      ]
+    },
+    "RightUpLeg": {
+      "name": "mixamorigRightUpLeg",
+      "parent": "Hips",
+      "position": [
+        -0.068,
+        0.31,
+        0
+      ]
+    },
+    "RightLeg": {
+      "name": "mixamorigRightLeg",
+      "parent": "RightUpLeg",
+      "position": [
+        -0.068,
+        0.175,
+        0
+      ]
+    },
+    "RightFoot": {
+      "name": "mixamorigRightFoot",
+      "parent": "RightLeg",
+      "position": [
+        -0.068,
+        0.05,
+        0
+      ]
+    },
+    "RightToeBase": {
+      "name": "mixamorigRightToeBase",
+      "parent": "RightFoot",
+      "position": [
+        -0.068,
+        0.02,
+        0.066
+      ]
+    }
+  },
+  "sockets": {
+    "head-top": {
+      "bone": "Head",
+      "position": [
+        0,
+        0.95,
+        0
+      ]
+    },
+    "face": {
+      "bone": "Head",
+      "position": [
+        0,
+        0.774,
+        0.16
+      ]
+    },
+    "back": {
+      "bone": "Spine2",
+      "position": [
+        0,
+        0.535,
+        -0.085
+      ]
+    },
+    "hand_L": {
+      "bone": "LeftHand",
+      "position": [
+        0.3255,
+        0.5575,
+        0
+      ]
+    },
+    "hand_R": {
+      "bone": "RightHand",
+      "position": [
+        -0.3255,
+        0.5575,
+        0
+      ]
+    }
+  },
+  "facePlate": {
+    "side": 0.2752,
+    "centerY": 0.1408
+  }
+}

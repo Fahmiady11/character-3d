@@ -1,0 +1,35 @@
+{
+ "version": 3,
+ "slot": "body",
+ "bodyHash": "7b8f342e0481",
+ "morphs": {
+  "body": [
+   "slender",
+   "muscular",
+   "chubby",
+   "toddler"
+  ],
+  "head": [
+   "oval",
+   "chubby",
+   "square",
+   "heart",
+   "toddler"
+  ],
+  "frame": [
+   "female"
+  ]
+ },
+ "parts": [
+  {
+   "id": "v2-chibi",
+   "label": "Chibi",
+   "file": "v2-chibi.glb",
+   "triangles": 12710,
+   "facePlate": {
+    "side": 0.33,
+    "center": [0.0,0.759]
+   }
+  }
+ ]
+}

@@ -1,0 +1,43 @@
+{
+  "name": "character-builder",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "assets": "node tools/blender/dump-rig.mjs && python3 tools/blender/v2/run_all.py",
+    "assets:category": "python3 tools/blender/v2/run_all.py --categories",
+    "assets:render": "${BLENDER:-blender} -b --factory-startup -P tools/blender/v2/render_catalog.py --",
+    "assets:check": "${BLENDER:-blender} -b --factory-startup -P tools/blender/v2/check_category.py --"
+  },
+  "dependencies": {
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@react-three/postprocessing": "^3.2.4",
+    "n8ao": "^2.1.2",
+    "postprocessing": "^6.39.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "postprocessing": {
+      "three": "$three"
+    }
+  }
+}
