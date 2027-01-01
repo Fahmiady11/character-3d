@@ -64,12 +64,15 @@ function EffectorGizmo({ id }: { id: EffectorId }) {
   );
 }
 
-/** Drag handles for the custom pose (Q68b): shown in pose mode while "Edit pose" is on. */
-export function PoseHandles() {
+/**
+ * Drag handles for the custom pose (Q68b): shown in pose mode while "Edit pose" is on, and always in the rig view
+ * (Q78). Drags write config.pose.ik (undoable), which the pose mode applies.
+ */
+export function PoseHandles({ rigView = false }: { rigView?: boolean }) {
   const editing = usePreview((s) => s.poseEdit);
   const selected = usePreview((s) => s.ikHandle);
   const mode = useEditor((s) => s.anim.mode);
-  if (!editing || mode !== 'pose') return null;
+  if (!rigView && (!editing || mode !== 'pose')) return null;
   return (
     <>
       {EFFECTOR_IDS.map((id) => <HandleDot key={id} id={id} active={selected === id} />)}

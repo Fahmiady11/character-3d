@@ -31,7 +31,8 @@ def hair_verts(path):
     return np.vstack(P)
 
 
-LIMITS = {"shell_mm": ("<=", 10.0), "width_ratio": ("<=", 1.12), "nape_y": ("<=", 0.655), "fringe_y": (">=", 0.832)}
+LIMITS = {"shell_mm": ("<=", 35.0),   # thin base + proud locks (t1p: 10 mm was too literal)
+          "width_ratio": ("<=", 1.12), "nape_y": ("<=", 0.655), "fringe_y": (">=", 0.832)}
 
 
 def measure(P, fh=None):
@@ -62,7 +63,7 @@ def main():
     for path in sys.argv[sys.argv.index("--") + 1:]:
         m = measure(hair_verts(path), fh)
         ok = verdicts(m)
-        print(f"[cat] {os.path.basename(path)}: shell p95 {m['shell_mm']:.1f} mm (<=10) | width@ear "
+        print(f"[cat] {os.path.basename(path)}: shell p95 {m['shell_mm']:.1f} mm (<=35) | width@ear "
               f"{m['width_ratio']:.3f} (<=1.12) | nape y {m['nape_y']:.3f} (<=0.655) | fringe y {m['fringe_y']:.3f} "
               f"(~0.837, >=0.832) | {'PASS' if all(ok.values()) else 'FAIL ' + ','.join(k for k, v in ok.items() if not v)}",
               flush=True)

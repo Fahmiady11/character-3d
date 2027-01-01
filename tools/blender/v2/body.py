@@ -468,6 +468,190 @@ def ear_frame(f_head, s):
     return ec, out, up, fwd
 
 
+EAR_V3 = True          # Q72 anatomical chibi clay ear (helix / antihelix / concha / tragus / lobe)
+EAR_TRIS = 1040         # per-ear triangle target after the union remesh
+
+
+EAR_V4 = True          # Q72 review: parametric ring-grid ear (clean analytic forms, concentric quads)
+
+
+def _ss(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def ear_v4(f_head, s, mat, NS=32, NR=10, NB=6):
+    """Q72: ear front = height field over the ear outline on a polar ring grid (concentric quad loops), relief =
+    helix roll + scapha groove + antihelix ridge (with upper crus) + concha bowl + tragus tab + plump lobe; the
+    rim folds over into a thick rounded back shell that sinks into the skull (no plate, no gaps)."""
+    ec, out, up, fwd = ear_frame(f_head, s)
+    A, B = EAR_A * 1.05, EAR_B * 1.05
+    phi = np.linspace(0, 2 * np.pi, NS, endpoint=False)       # 0 = towards the face (+fwd), 90 = up
+
+    def g(x, c, w):
+        return np.exp(-((x - c) / w) ** 2)
+
+    def height(t, ph):
+        deg = np.degrees(ph) % 360
+        # helix present over the top, back and down to the lobe; fades out at the front (the C opens to the face),
+        # except an upper-front root that runs into the head
+        hel = _ss(25, 70, deg) * (1 - _ss(300, 335, deg))
+        u, v = np.cos(ph) * t, np.sin(ph) * t                  # normalised ear-plane coords
+        h = 0.0065 * (1 - t ** 3)                               # soft dome base
+        h += hel * (0.0110 * g(t, 0.90, 0.085))                 # helix roll (thick C-rim)
+        h -= hel * (0.0040 * g(t, 0.745, 0.05))                 # scapha groove inside the helix
+        ah = _ss(95, 125, deg) * (1 - _ss(235, 265, deg))
+        h += ah * 0.0062 * g(t, 0.60, 0.07)                     # antihelix ridge
+        h += 0.0045 * np.exp(-(((u - 0.12) / 0.20) ** 2 + ((v - 0.58) / 0.09) ** 2))   # upper crus (Y)
+        bowl = np.exp(-(((u - 0.18) / 0.30) ** 2 + ((v + 0.12) / 0.32) ** 2))
+        h -= 0.0125 * bowl                                      # concha bowl (deep, smooth)
+        h += 0.0090 * np.exp(-(((u - 0.74) / 0.12) ** 2 + ((v + 0.14) / 0.15) ** 2))    # tragus tab
+        h += 0.0030 * np.exp(-(((u + 0.02) / 0.35) ** 2 + ((v + 0.90) / 0.16) ** 2))    # plump lobe
+        return h
+
+    def outline(ph):
+        """Ear silhouette: fuller top/back, narrower lobe, indented at the front (C opens towards the face)."""
+        d = (math.degrees(ph) + 180) % 360 - 180
+        r = 1.0 - 0.20 * math.exp(-(d / 38.0) ** 2)            # front indent
+        r -= 0.10 * math.exp(-((d + 95) / 40.0) ** 2)          # lobe narrower
+        return r
+
+    V, ring_idx = [], []
+    # front rings (t from a small inner ring to the rim)
+    ts = np.linspace(0.08, 1.0, NR)
+    for t in ts:
+        idx = []
+        for ph in phi:
+            dp = np.pi / NS
+            h = 0.5 * height(t, ph) + 0.25 * (height(t, ph - dp) + height(t, ph + dp))   # smooth along the rim
+            rr = outline(ph)
+            q = ec + out * h + fwd * (math.cos(ph) * A * t * rr) + up * (math.sin(ph) * B * t * rr)
+            idx.append(len(V))
+            V.append(q)
+        ring_idx.append(idx)
+    # rim fold + back shell: rounded lip, then back towards the skull, shrinking and sinking (thick back)
+    h_rim = np.array([height(1.0, ph) for ph in phi])
+    for j in range(1, NB + 1):
+        a = j / NB
+        w = a * math.pi / 2                           # quarter-circle profile: convex rounded back, no flat plane
+        tt = 1.0 + 0.045 * math.sin(2 * w) - 0.30 * (1 - math.cos(w))
+        depth = h_rim * math.cos(w) - 0.020 * math.sin(w) ** 1.3
+        idx = []
+        for k, ph in enumerate(phi):
+            rr = outline(ph)
+            q = ec + out * depth[k] + fwd * (math.cos(ph) * A * tt * rr) + up * (math.sin(ph) * B * tt * rr)
+            idx.append(len(V))
+            V.append(q)
+        ring_idx.append(idx)
+    F = []
+    for r0, r1 in zip(ring_idx[:-1], ring_idx[1:]):
+        for k in range(NS):
+            F.append([r0[k], r0[(k + 1) % NS], r1[(k + 1) % NS], r1[k]])
+    c = len(V)
+    V.append(ec + out * (height(0.0, 0.0) - 0.0005))           # centre of the concha
+    for k in range(NS):
+        F.append([c, ring_idx[0][(k + 1) % NS], ring_idx[0][k]])
+    cb = len(V)
+    V.append(ec - out * 0.016)                                  # back cap (buried in the skull)
+    last = ring_idx[-1]
+    for k in range(NS):
+        F.append([cb, last[k], last[(k + 1) % NS]])
+    ear = C.mesh_obj(f"ear_{'L' if s > 0 else 'R'}", np.array(V), F, mat)
+    ear.data.polygons.foreach_set("use_smooth", [True] * len(ear.data.polygons))
+    C.fix_normals(ear, outward_from=ec - out * 0.006)
+    ear["no_subsurf"] = True
+    return ear
+
+
+def ear_v3(f_head, s, mat):
+    """Q72 (ref-ear.jpg): stylised anatomical clay ear in the ear_frame (same size / position / 17.5 deg flare).
+    Primitives (shell, helix C-rim tube, antihelix ridge, tragus tab, plump lobe, root blend into the skull) are
+    unioned by a voxel remesh; the concha bowl is carved with a boolean; then smoothed and decimated."""
+    ec, out, up, fwd = ear_frame(f_head, s)
+    A, B = EAR_A, EAR_B
+    parts_ = []
+
+    def P(o=0.0, u=0.0, f=0.0):
+        return ec + out * o + up * u + fwd * f
+    R = np.stack([out, up, fwd], axis=0)
+
+    def ell(name, c, r, res=2):
+        return C.blob(name, C.local(C.sd_ellipsoid((0, 0, 0), r), c, out, up, fwd), c, r, mat, res=res, relax=1, R=R)
+    # shell (flattened disc) + root that sinks into the head (soft transition to the jaw behind the ear)
+    parts_.append(ell("e_shell", P(0.003, -0.002, -0.002), (0.0085, B * 1.02, A * 0.95)))
+    parts_.append(ell("e_root", P(-0.008, -0.006, 0.004), (0.015, B * 0.90, A * 0.78)))
+    parts_.append(ell("e_mound", P(0.000, -0.002, -A * 0.55), (0.016, B * 0.80, A * 0.45)))   # thick rounded back
+    # helix: continuous C-rim from the upper front root, over the top and back, down into the lobe
+    th = np.radians(np.linspace(40, 285, 20))
+    # upper front root: the rim sinks into the head (crus of the helix) instead of ending in a stub
+    root = lambda t: float(np.clip((math.degrees(t) - 40) / 30, 0, 1))
+    pts = [P((0.0125 + 0.0020 * math.sin(t)) * root(t) - 0.006 * (1 - root(t)), math.sin(t) * B * 1.02 - 0.004 * (1 - root(t)),
+             math.cos(t) * A * 0.98) for t in th]
+    hr = [(0.0095 + 0.0020 * max(0.0, -math.cos(t)), 0.0115 + 0.0025 * max(0.0, -math.cos(t))) for t in th]
+    parts_.append(C.tube("e_helix", pts, hr, mat, segs=12, ups=[out] * len(pts)))
+    # antihelix: soft ridge inside the helix (Y fork reduced to one smooth arc for chibi)
+    th2 = np.radians(np.linspace(110, 250, 12))
+    pts2 = [P(0.0135, 0.006 + math.sin(t) * B * 0.60, -0.005 + math.cos(t) * A * 0.54) for t in th2]
+    parts_.append(C.tube("e_antihelix", pts2, [0.0070] * len(pts2), mat, segs=10))
+    crus = [P(0.0135, 0.006 + math.sin(t) * B * 0.60, -0.005 + math.cos(t) * A * 0.54) for t in np.radians([118])][0]
+    parts_.append(C.tube("e_crus", [crus, P(0.0125, B * 0.70, A * 0.30)], [0.0060, 0.0045], mat, segs=10))
+    # tragus tab in front of the concha, plump lobe at the bottom
+    parts_.append(ell("e_tragus", P(0.0085, -0.008, A * 0.80), (0.0070, 0.0095, 0.0068)))
+    parts_.append(ell("e_lobe", P(0.0070, -B * 0.88, 0.003), (0.0110, 0.0135, 0.0150)))
+    import bpy
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts_:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = parts_[0]
+    with bpy.context.temp_override(active_object=parts_[0], selected_editable_objects=parts_, object=parts_[0]):
+        bpy.ops.object.join()
+    ear = parts_[0]
+    ear.name = ear.data.name = f"ear_{'L' if s > 0 else 'R'}"
+    m = ear.modifiers.new("vx", "REMESH")
+    m.mode, m.voxel_size = "VOXEL", 0.0011
+    with bpy.context.temp_override(object=ear, active_object=ear):
+        bpy.ops.object.modifier_apply(modifier=m.name)
+    # concha bowl: carve an ellipsoid between antihelix and tragus (shallow, open towards the tragus)
+    cc = ell("e_concha", P(0.0165, -0.008, 0.010), (0.0135, 0.0170, 0.0145), res=3)
+    b = ear.modifiers.new("bool", "BOOLEAN")
+    b.operation, b.object, b.solver = "DIFFERENCE", cc, "EXACT"
+    with bpy.context.temp_override(object=ear, active_object=ear):
+        bpy.ops.object.modifier_apply(modifier=b.name)
+    bpy.data.objects.remove(cc)
+    m = ear.modifiers.new("vx2", "REMESH")
+    m.mode, m.voxel_size = "VOXEL", 0.0012
+    with bpy.context.temp_override(object=ear, active_object=ear):
+        bpy.ops.object.modifier_apply(modifier=m.name)
+    sm = ear.modifiers.new("sm", "SMOOTH")
+    sm.factor, sm.iterations = 0.6, 5
+    with bpy.context.temp_override(object=ear, active_object=ear):
+        bpy.ops.object.modifier_apply(modifier=sm.name)
+    # drop what is buried in the skull (> 3 mm under the head surface): the back merges cleanly
+    import bmesh
+    Pv = C.get_verts3(ear)
+    bur = f_head(Pv) < -0.003
+    bm = bmesh.new()
+    bm.from_mesh(ear.data)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if bur[v.index]], context="VERTS")
+    bm.to_mesh(ear.data)
+    bm.free()
+    n = sum(len(p.vertices) - 2 for p in ear.data.polygons)
+    if n > EAR_TRIS:
+        d = ear.modifiers.new("dec", "DECIMATE")
+        d.ratio = EAR_TRIS / n
+        with bpy.context.temp_override(object=ear, active_object=ear):
+            bpy.ops.object.modifier_apply(modifier=d.name)
+    sm = ear.modifiers.new("sm2", "LAPLACIANSMOOTH")      # even out decimation lumps, keep the volume
+    sm.lambda_factor, sm.iterations, sm.use_volume_preserve = 0.8, 8, True
+    with bpy.context.temp_override(object=ear, active_object=ear):
+        bpy.ops.object.modifier_apply(modifier=sm.name)
+    ear.data.polygons.foreach_set("use_smooth", [True] * len(ear.data.polygons))
+    C.fix_normals(ear, outward_from=ec - out * 0.02)
+    ear["no_subsurf"] = True
+    return ear
+
+
 def ears_nose(parts, mats):
     f_head = group_sdf(parts["head"])
     objs = []
@@ -478,6 +662,14 @@ def ears_nose(parts, mats):
     objs.append(C.blob("nose", nf, nc, (0.026, 0.023, 0.021), mats["skin"], res=3, relax=2))
     # C ears (body-sheet): a thick rim tube running round the back/top/bottom, open towards the face, around a
     # sunken concha -> the hollow reads from the side; the root sinks into the head.
+    if EAR_V4:
+        for s in (1, -1):
+            objs.append(ear_v4(f_head, s, mats["skin"]))
+        return objs
+    if EAR_V3:
+        for s in (1, -1):
+            objs.append(ear_v3(f_head, s, mats["skin"]))
+        return objs
     for s in (1, -1):
         # Q62: larger rounded C-ears centred at eye height (eyes at y .762), clearly visible below the hair
         ec, out, up, fwd = ear_frame(f_head, s)

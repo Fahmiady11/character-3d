@@ -45,7 +45,7 @@ Create `src/anim/presets/<id>.ts` exporting an `AnimPreset` (`id` from `ANIM_IDS
 The test "clips only target existing bones" covers new clips automatically.
 
 ### Triangle budget (`src/parts/budget.ts`, docs/TRI-BUDGET.md)
-`buildCharacter(config, { triangleBudget })` (default 26.5k = `TRIANGLE_BUDGET`, SPEC Q70; `null` = off) downgrades over-budget parts to their
+`buildCharacter(config, { triangleBudget })` (default 26.5k = `TRIANGLE_BUDGET`, SPEC Q70; `null` = off; HI tier: see Quality tiers) downgrades over-budget parts to their
 lighter variant (GLB meshes with `cb_lod = 1`; presets expose `lighterTriangles()`), least visible slot first,
 never the body, never dropping a part. Read `built.budget` (`total`, `lod1`, `over`, `missingLod`).
 
@@ -93,6 +93,39 @@ Contract for handheld / back parts (no shipped part has them yet; tested with sy
   with arm IK (two-handed props; backpack straps). `cb_grip` on a **back** item = `cb_grip_R`. A handheld item's
   holding hand never reaches for its own item's grips. Chibi arms are short (~19 cm): place reach grips within
   arm's length of the shoulder in the stand pose, or the IK clamps (arm straight towards the grip).
+
+### Hair bones + secondary motion (`src/rig/hairBones.ts`, `src/anim/spring.ts`; Q74)
+- **GLB contract (hair parts with dangling locks):** besides the `mixamorig*` joints, a hair part's skins may use
+  extra joints with these EXACT names (`HAIR_BONE_NAMES`; a Blender `.001` suffix is ignored), parented
+  `Head → Hair_TailL_01 → Hair_TailL_02 → Hair_TailL_03`, `Head → Hair_TailR_01 → _02 → _03`,
+  `Head → Hair_Bang_01 → Hair_Bang_02`, `Head → Hair_Pony_01 → _02 → _03` (centre ponytail, Q79) (`HAIR_BONE_PARENT`, `HAIR_CHAINS`). Any subset is fine (a missing middle
+  bone re-parents its child to the nearest present ancestor). Only the joint's **bind position** (head, from the
+  inverse bind matrix) is used: bone roll/orientation is ignored — builder bones have identity rest rotation like
+  every rig bone. Place `_01` at the tie (root of the lock), the next joints down the lock; the tip is extrapolated
+  from the last segment (keep the last two joints roughly along the lock). Model at the default rig like everything
+  else. Weights: scalp + bead ties 100 % `Head`, grading smoothly onto the chain towards the tip (≤ 4 influences,
+  sum 1). Any slot may carry them, but the spring expects them to hang off the head.
+- **Merge:** `templateFromScene` keeps the joints (`PartTemplate.hairBones` = default-rig rest positions; template
+  skin indices `HAIR_INDEX_BASE (52) + k`). `buildFromTemplate` deforms them like the Head (proportions + accessory
+  placement), appends them to the character skeleton IN PLACE (`ensureHairBones`: same Skeleton object, bones after
+  the 52 rig bones, inverse bind = rest, idempotent per name, so lod1 rebuilds / several parts share them) and remaps
+  the mesh skin indices. `rig.hair` = `{ bones, index }`. No hair joints → skeleton/rig unchanged. Works with morphs,
+  `cb_lod`, cover ids (untouched) and `skeleton.pose()` (restores hair rest too).
+- **Spring:** `HairSpring.create(rig)` (null without hair bones) — per chain, Verlet particles on the joints after the
+  root + the tip, pulled to their rigid-follow goals (stiffness, falloff `tipStiffness` towards the tip), damped,
+  gravity relative to the upright head (a static upright head settles exactly at the authored rest), exact segment
+  lengths, deviation from the rigid direction clamped to `maxAngle`; fixed 120 Hz substeps with the head interpolated
+  across the frame (frame-rate independent); anchor jumps > 0.5 m reset. Writes hair-bone local rotations ONLY, so
+  call `step(dt)` after `poseFrame` + hands (IK / foot planting / grips are never touched). Defaults
+  `HAIR_SPRING_DEFAULTS` (tails ~1.7 Hz, ζ≈0.4, 25° clamp; bangs stiff, 10°).
+- **Viewport:** on by default; View menu → Motion → "Hair physics" (`previewStore.view.hairPhysics`, persisted in
+  `cb.view.v1`); off = hair stays at rest.
+- **Export:** the GLB contains the hair bones (children of `mixamorigHead`) + skins. `exportClips(..., { hair:
+  hairSpecOf(built.rig) })` runs `bakeHairClip` on every body clip after foot planting and on `pose_<id>` /
+  `pose_custom`: sampled at 30 fps on a fresh rig carrying the same hair bones, warm-up pre-roll over whole loops
+  (≥ 2 s) so the clip starts settled, last key blended onto the first (loop-continuous); static clips get one key with
+  the settled pose. Adds one `Hair_*.quaternion` track per hair bone (plain keyframes, no runtime physics needed);
+  hand / face clips are untouched. Tested on a synthetic GLB in `src/anim/spring.test.ts`.
 
 ### 3D face (`src/face/blendshapes.ts`, `src/face/face3d.ts`; Q67)
 - Body GLB contract (cb-s1 rev10): face meshes with material regions `eye` / `brow` / `mouth` / `tongue` / `blush` and morph
@@ -191,6 +224,68 @@ Clay-style parts are authored by headless Blender scripts and shipped as GLBs; p
   `glbPartsReady` before the first render; `onGlbPartsLoaded` / `glbPartsVersion()` drive Viewport rebuilds and
   thumbnail cache keys. Node tests load from disk: `loadGlbParts(fsFetch)`. Manifest entries not in the pilot
   list are registered when loaded (mass-produced presets need only a `PARTS` entry in `parts.py`).
+
+### Quality tiers HI / STD / LITE (SPEC Q77; `src/parts/budget.ts`, `src/parts/glb/{template,build}.ts`)
+- **GLB contract (Blender workers):** one GLB per part carries up to three copies of each mesh, tagged with the
+  custom property (glTF node extras) `cb_lod`: **`"hi"`** (string) = HI (cage subdivided once + baked, same skin
+  weights format, ≤ 4 influences, **every morph key of the STD mesh, same names**, same material/region names),
+  absent or `0` = **STD**, `1` = **LITE**. `cb_variant` (`hat` / `nohat`) combines with every tier: ship a HI copy per
+  variant (`hair_hi` nohat + `under_hi` hat). Hair joints (Q74) are per part, so HI copies may weight them like STD.
+- **Pairing:** a HI mesh replaces the STD mesh(es) with the same key = custom property `cb_key` if set, else the
+  mesh name without `.NNN`, `_x`, `_hi`, `_lod1` suffixes (+ the variant). STD meshes without a HI counterpart stay
+  in HI builds (e.g. ship only `body_hi` and keep the STD `eye` / `brow` / `mouth` meshes). LITE is whole-part as
+  before (`cb_lod = 1` copies replace all STD meshes of the part). Name HI objects `<name>_hi` (or set `cb_key`).
+- **Body HI cover ids (`cb_src_index`):** cover culling works on STD body vertex ids (`_vid`, the id space of the
+  manifest `coverBody` runs), so clothing never needs HI-specific cover lists. The HI body mesh must carry, per
+  vertex, the STD body vertex id it derives from: preferred a FLOAT point attribute **`_cb_src_index`** (glTF
+  `_CB_SRC_INDEX`; keep the leading underscore so the exporter writes it), alternatively an extras array
+  `cb_src_index` (node / mesh / primitive extras, glTF vertex order) or the `_vid` attribute itself holding STD ids.
+  Rule for subdivision: original corners → their own STD id; edge and face points → the STD corner of the quadrant
+  they belong to (nearest original vertex; ties: any adjacent corner). A HI triangle is culled when all three of its
+  vertices map to hidden STD ids (= culled area matches STD within half an STD edge). Negative id = never hidden.
+  Length must equal the vertex count (load fails otherwise). A HI body without ids is simply not culled. Other HI
+  parts need nothing. The legacy `_cover` bit path is STD-only.
+- **Manifest (optional):** `hi` triangle count next to `triangles` / `lod1` (informational; the app counts itself).
+- **Template / build:** `templateFromScene` keeps all tiers (`PartMeshTemplate.lod` = `'hi'` | `1` | undefined, `key`;
+  HI `cb_src_index` → `_vid`; HI mouth morphs conformed to the HI body). `templateMeshes(tpl, { detail })`
+  (`'hi'` | `'full'` = STD | `'lod1'`) picks the copies; `tierTriangles(tpl, ctx, tier)` = per-part triangles per
+  tier (null = tier not shipped); presets expose `tierTriangles` / `tierOf`.
+- **buildCharacter(config, { quality })** (`'hi'` | `'std'` default | `'lite'`): every part at that tier, falling back
+  to STD per part. Budget: `triangleBudget` default `HI_BUDGET` (120k, Q77b) on HI, `TRIANGLE_BUDGET` (26.5k) otherwise;
+  over it parts step down ONE tier (HI → STD, STD → LITE; LITE has nothing lighter) in `DOWNGRADE_ORDER`, body never.
+  `built.budget.tier` / `slotTier` = requested / actual per slot; `tierLabel()` ("High (mixed)").
+- **Viewport:** `previewStore.view.quality` (default `'hi'`, persisted in `cb.view.v1`), View menu → Quality
+  High / Standard / Lite; the toolbar chip shows tier + triangles. Thumbnails build STD (speed).
+- **Export:** dialog Quality High / Standard (default) / Lite via `exportBuildOptions` (`src/export/quality.ts`):
+  High = HI meshes (STD per part when missing), no budget; Standard / Lite = auto budget unless "Ignore the budget".
+  Morphs, skins, hair bones and face3d meshes export at every tier. Tests: `src/parts/glb/tiers.test.ts` (synthetic GLBs).
+
+### Face bones + rig view (SPEC Q78; `src/rig/hairBones.ts`, `src/face/rigControls.ts`, `src/ui/RigView.tsx`, `src/ui/RigPanel.tsx`)
+- **Face bone contract (Blender workers):** body (or any part) skins may use joints named exactly `Jaw`, `LeftEye`,
+  `RightEye` (`FACE_BONE_NAMES`; `mixamorig` prefix and `.001` suffix tolerated), all parented to `mixamorigHead`.
+  Only the bind position is used (identity rest rotation like every rig bone): `Jaw` at the jaw hinge (below/behind the
+  ear line), eye bones at the eyeball centres (character's left = +X = `LeftEye`). Weights: lower lip/chin/lower teeth/
+  tongue grade onto `Jaw`; eyeballs (+ catchlights) 100 % on their eye bone. Same machinery as hair bones
+  (`EXTRA_BONE_NAMES` = hair then face; template index `HAIR_INDEX_BASE + k`, appended to the skeleton in place,
+  deformed with the Head, exported as children of the Head). Never simulated or baked by the hair spring.
+  The app does not yet rotate Jaw / eye bones from jawOpen / eyeLook* (the blendshapes carry the motion); a bone
+  driver can follow once rev13 defines how much each does.
+- **Blendshape names:** `ARKIT52_KEYS` (Apple's exact 52) + `VISEME_KEYS` (15 Oculus/RPM `viseme_*`) =
+  `FACE_SHAPE_KEYS`; `applyFaceWeights` / `faceMorphMeshes` drive / detect all of them by name (other morphs untouched).
+- **Config:** optional `face.weights` (key → -1..1) = saved rig offsets added on top of the expression in `faceWeights`
+  (clamped 0..1; so export and thumbnails see them). `migrate` keeps known keys only.
+- **Rig view** (View menu → Display → Rig, `view.mode = 'rig'`, shaded materials): `SkeletonOverlay` (lines to parent +
+  joint dots, always on top, colours body / finger / hair / face, updated every frame after the pose); on-face controls
+  (`FACE_CONTROLS`; anchored by `faceAnchors` to the build's eye / brow / mouth mesh centroids in rest space, socket
+  fallback per missing feature, carried every frame by the Head skinning matrix, hidden when the face turns away; small
+  dots that expand into a semi-transparent box on hover / click-select; knob (u, v) → blendshape pairs via
+  `controlWeights`, tooltip `mouthStretch 0.6 / smile -0.2`, double-click resets, Esc / click elsewhere deselects); `RigPanel` slider panel (collapsible,
+  search, grouped, Reset, disabled for keys the character lacks); IK handles (PoseHandles) shown too. Box and slider
+  edits are `previewStore.rigWeights` overrides (preview-only, applied only in rig mode) until "Save to expression"
+  (`saveRigWeights` → `config.face.weights`, undoable). IK handle drags write `config.pose.ik` as in pose editing.
+- **Glasses tuck (Q76b):** hair meshes with a `glasses_tuck` morph get it = 1 while a glasses part is worn (every
+  tier / variant), else 0 (`GLASSES_TUCK` in `src/parts/glb/build.ts`); hair without the key is unaffected.
+- Tests: `src/ui/rig/rigView.test.ts` (synthetic GLB: ARKit 52 + visemes + Jaw/Eye bones), `src/parts/glb/tiers.test.ts` (tuck).
 
 ## Commands
 `npm run dev` · `npm test` · `npm run build` (node via nvm: `export PATH=$HOME/.nvm/versions/node/v22.17.1/bin:$PATH`).

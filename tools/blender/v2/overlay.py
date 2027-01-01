@@ -23,7 +23,9 @@ def eyes(a):
     ys, xs = np.nonzero(m)
     if len(xs) < 20:
         raise RuntimeError("eyes not found")
-    mid = np.median(xs)
+    ux = np.unique(xs)                          # split at the widest gap in x (robust to unequal eye sizes)
+    gi = int(np.argmax(np.diff(ux))) if len(ux) > 1 else 0
+    mid = 0.5 * (ux[gi] + ux[gi + 1]) if len(ux) > 1 else np.median(xs)
     L = (xs < mid)
     pl = np.array([xs[L].mean(), ys[L].mean()])
     pr = np.array([xs[~L].mean(), ys[~L].mean()])

@@ -3,6 +3,7 @@ import { BODY_BONE_NAMES, type BodyBoneId } from '../rig/bones';
 import { previewStore, usePreview } from './previewStore';
 import { VIEW_MODES, VIEW_MODE_LABEL, type ViewMode } from './viewModes';
 import { SHADOW_MAP_SIZES, type ShadowMapSize, type ShadowType } from './lighting/cozy';
+import { HI_BUDGET, QUALITY_LABEL, QUALITY_TIERS } from '../parts/budget';
 
 const setView = (p: Parameters<ReturnType<typeof previewStore.getState>['setView']>[0]) => previewStore.getState().setView(p);
 
@@ -13,11 +14,12 @@ const VIEW_HINT: Record<ViewMode, string> = {
   normals: 'View-space normals incl. the tangent-space normal maps.',
   roughness: 'GGX roughness as greyscale (black = glossy, white = matte).',
   weights: 'Linear-blend skin weights of the picked bone (blue 0 → green → red 1).',
+  rig: 'Skeleton overlay, draggable face controls, blendshape / viseme sliders and IK handles. Face edits are preview-only until saved.',
 };
 
 const boneLabel = (b: BodyBoneId) => b.replace(/([a-z])([A-Z])/g, '$1 $2');
 
-/** Toolbar "View ▾" popover (SPEC Q66/Q69): view mode, skin-weight bone, PCF shadows, depth of field. */
+/** Toolbar "View ▾" popover (SPEC Q66/Q69/Q74/Q77): view mode, skin-weight bone, quality tier, PCF shadows, depth of field, hair physics. */
 export function ViewMenu() {
   const [open, setOpen] = useState(false);
   const view = usePreview((s) => s.view);
@@ -64,6 +66,15 @@ export function ViewMenu() {
           )}
           <p className="hint">{VIEW_HINT[view.mode]}</p>
 
+          <h4>Quality</h4>
+          <div className="segmented" role="radiogroup" aria-label="Quality"
+            title={`Mesh tier on screen. High = smooth subdivided meshes (parts without one show Standard; above ${HI_BUDGET / 1000}k triangles parts drop to Standard). Thumbnails always use Standard.`}>
+            {QUALITY_TIERS.map((t) => (
+              <button key={t} type="button" role="radio" aria-checked={view.quality === t} className={view.quality === t ? 'active' : ''}
+                onClick={() => setView({ quality: t })}>{QUALITY_LABEL[t]}</button>
+            ))}
+          </div>
+
           <h4>Lighting</h4>
           <label className="check">
             <input type="checkbox" checked={view.shadows} onChange={(e) => setView({ shadows: e.target.checked })} />
@@ -85,6 +96,12 @@ export function ViewMenu() {
           <label className="check">
             <input type="checkbox" checked={view.dof} onChange={(e) => setView({ dof: e.target.checked })} />
             <span>Depth of field (focus on face)</span>
+          </label>
+
+          <h4>Motion</h4>
+          <label className="check" title="Spring follow-through on hair bones (twin-tails, bangs). Exports always bake it into the clips.">
+            <input type="checkbox" checked={view.hairPhysics} onChange={(e) => setView({ hairPhysics: e.target.checked })} />
+            <span>Hair physics (sway &amp; bounce)</span>
           </label>
         </div>
       )}

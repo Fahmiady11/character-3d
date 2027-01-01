@@ -77,6 +77,9 @@ const BUDGET: Record<string, number> = {
   body: 12800 /* Q70: rev10 3D face + hands fix */, top: 3000, bottom: 3000, shoes: 2400, outer: 2500, hair: 5000, hat: 2200, glasses: 1500, back: 2000, handheld: 1000,
 };
 
+/** Per-preset overrides (contract.py PART_BUDGET): SPEC Q71 hoodie. */
+const PART_BUDGET: Record<string, number> = { 'v2-hoodie': 3500, 'v2-button-up': 3500 };   // Q71, Q71b
+
 describe('v2 GLB parts (public/parts/v2, loaded from disk)', () => {
   let manifest: GlbManifest;
   let frags: GlbSlotFragment[];
@@ -132,8 +135,9 @@ describe('v2 GLB parts (public/parts/v2, loaded from disk)', () => {
 
   it('every part is within its slot budget; cover ids were computed against the exported body', () => {
     for (const p of entries) {
-      expect(p.triangles, `${p.slot}/${p.id}`).toBeLessThanOrEqual(BUDGET[p.slot]!);
-      for (const t of Object.values(p.variants ?? {})) expect(t).toBeLessThanOrEqual(BUDGET[p.slot]!);
+      const cap = PART_BUDGET[p.id] ?? BUDGET[p.slot]!;
+      expect(p.triangles, `${p.slot}/${p.id}`).toBeLessThanOrEqual(cap);
+      for (const t of Object.values(p.variants ?? {})) expect(t).toBeLessThanOrEqual(cap);
     }
     const bodyHash = frags.find((f) => f.slot === 'body')!.bodyHash;
     expect(bodyHash).toMatch(/^[0-9a-f]{12}$/);

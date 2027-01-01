@@ -235,9 +235,39 @@ def envelope_post(baked, base, r_env=CL.SHOE_ENV_R):
     return baked
 
 
+def sneaker_hi_post(his, base):
+    """HI upper = the cage subdivided (L1): its colour edges came out ragged (the bisect loops got smoothed). Re-cut
+    the panel planes ON the smooth mesh and re-assign the panel materials by face centre -> crisp straight edges."""
+    for b in his:
+        if b.name.split(".")[0].removesuffix("_hi_x") not in ("shoe_L", "shoe_R"):
+            continue
+        split_panels(b, sneaker_planes())
+        full = [m.name if m else "" for m in b.data.materials]
+
+        def find(exact, prefix):           # exact build material name first (white + cap are both 'detail' regions)
+            for i, n in enumerate(full):
+                if n == exact:
+                    return i
+            return next((i for i, n in enumerate(full) if n.startswith(prefix)), 0)
+        mi = {"detail": find("detail.013", "detail"), "main": find("main.012", "main"),
+              "accent": find("accent.012", "accent"), "sole": find("detail.002", "detail")}
+        cen = C.np_from_bl(np.array([p.center[:] for p in b.data.polygons]))
+        teal = (np.abs(cen @ TEAL_BAND_N - TEAL_BAND_C) < TEAL_BAND_W) & (cen[:, 2] < TOECAP_Z) | \
+            ((cen[:, 2] < HEEL_Z) & (cen[:, 1] < YELLOW_Y) & (cen[:, 1] > HEEL_Y0))
+        yellow = (cen[:, 2] < YELLOW_Z) & (cen[:, 1] > YELLOW_Y)
+        cap = cen[:, 2] > TOECAP_Z
+        idx = np.full(len(cen), mi.get("detail", 0))
+        idx[teal] = mi.get("main", idx[0])
+        idx[yellow] = mi.get("accent", idx[0])
+        idx[cap] = mi.get("sole", idx[0])
+        b.data.polygons.foreach_set("material_index", idx.astype(np.int32))
+        b.data.update()
+    return his
+
+
 def sneaker_post(baked, base):
     for b in baked:
-        if b.name.split(".")[0].removesuffix("_x").removesuffix("_lod1") in ("shoe_L", "shoe_R"):
+        if b.name.split(".")[0].removesuffix("_x").removesuffix("_lod1").removesuffix("_hi") in ("shoe_L", "shoe_R"):
             snap_seams(b, sneaker_planes())
     return envelope_post(baked, base)
 
@@ -282,11 +312,13 @@ def sneakers(base):
     return PL.Part("shoes", "v2-sneakers", "Sneakers", objs,
                    decimate={"sole_L": 0.44, "sole_R": 0.44, "shoe_tongue_tab": 0.6, "shoe_tongue": 0.6,
                              "shoe_collar": 0.5, "shoe_L": 0.80, "shoe_R": 0.80},
-                   normal_maps=NMP.with_clay(sneaker_relief()), post_bake=sneaker_post)
+                   normal_maps=NMP.with_clay(sneaker_relief()), post_bake=sneaker_post, lod=0.75,
+                   hi_post=sneaker_hi_post)   # LITE sole rim went 12-gon at 0.6
 
 
 # ----------------------------------------------------------------------------- generic shoe builder ----
-def foot_sdfs(s, toe_h=1.0, toe_len=1.0, heel_h=1.0, width=1.0, sole_t=0.015):
+def foot_sdfs(s, toe_h=1.0, toe_len=1.0, heel_h=1.0, width=1.0, sole_t=0.015, bottom=0.022, sole_k=0.007,
+              sole_grow=-0.004):
     """(upper0, sole) SDFs of a shoe round foot side s (three space). Shapes scale the sneaker last."""
     cx = s * FX
     heel = C.sd_ellipsoid((cx, 0.056 * heel_h, -0.024), (0.048 * width, 0.054 * heel_h, 0.054))
@@ -294,17 +326,17 @@ def foot_sdfs(s, toe_h=1.0, toe_len=1.0, heel_h=1.0, width=1.0, sole_t=0.015):
 
     def upper0(P):
         d = C.smin_v(heel(P), toe(P), 0.04)
-        return C.smax_v(d, 0.022 - P[:, 1], 0.006)
+        return C.smax_v(d, bottom - P[:, 1], 0.006)
 
     def sole(P):
         Q = P.copy()
         Q[:, 1] = 0.036
-        foot = C.smin_v(heel(Q), toe(Q), 0.035) - 0.004
-        return C.smax_v(foot, np.abs(P[:, 1] - sole_t) - sole_t, 0.007)
+        foot = C.smin_v(heel(Q), toe(Q), 0.035) + sole_grow
+        return C.smax_v(foot, np.abs(P[:, 1] - sole_t) - sole_t, sole_k)
     return upper0, sole
 
 
-def boot_upper(s, base, upper0, shaft_top, pad=0.0045):
+def boot_upper(s, base, upper0, shaft_top, pad=0.0045, r_env=BOOT_ENV_R):
     """Boot = shoe + a shaft hugging the lower leg (the body inflated by `pad`) up to shaft_top, all inside the
     Q61 envelope (r <= SHOE_ENV_R: any long trouser leg still covers it)."""
     cx = s * FX
@@ -319,7 +351,7 @@ def boot_upper(s, base, upper0, shaft_top, pad=0.0045):
 
     def g(P):
         return C.smin_v(enc(P), shaft(P), 0.018)
-    return CL.shoe_env_sdf(g, r_env=BOOT_ENV_R, drop=0.0, k=0.006)
+    return CL.shoe_env_sdf(g, r_env=r_env, drop=0.0, k=0.006)
 
 
 def front_bar(up, cx, y, half, lift=0.004, n=5):
@@ -338,7 +370,7 @@ def leg_ring(up, cx, y, out, n=16, a0=0.0, a1=2 * np.pi):
     for a in np.linspace(a0, a1, n):
         d = np.array([math.sin(a) * np.sign(cx), 0, math.cos(a)])
         o = np.array([cx, y, CL.LEG_Z])
-        r = C.surface_along(up, o, d[None])[0]
+        r = C.surface_along(up, o, d[None], rmax=0.07)[0]
         pts.append(o + d * (r + out))
     return pts
 
@@ -434,25 +466,26 @@ def winter_boots(base):
     return finish_shoes(objs, base, "v2-winter-boots", "Winter boots", rel, DEC, r_env=BOOT_ENV_R)
 
 
+RAIN_ENV_R = 0.0480      # rain-boot shaft: inside the slimmest long-trouser leg (jeans / trousers 4.9-5.2 cm at 0.10-0.12)
+
+
 def rain_boots(base):
-    """Rain boots (clothing-sheet): glossy yellow rubber pull-on boots, smooth shaft, rounded toe, back pull tab."""
-    rub = C.material("main.032", "#f2c82c", 0.65, sheen=0.2)
-    solem = C.material("accent.032", "#d9ab1c", 0.7)
+    """Rain boots (clothing-sheet): yellow rubber pull-on boots, matte clay finish, smooth mid shaft with a thin
+    rolled lip, rounded toe, ONE clean flat sole (the upper's lower edge is buried in it: no stacked double sole)."""
+    rub = C.material("main.032", "#f2c82c", 0.75, sheen=0.15)
+    solem = C.material("accent.032", "#d9ab1c", 0.8)
     objs = []
     for s in (1, -1):
         tag, cx = ("L" if s > 0 else "R"), s * FX
-        u0, so = foot_sdfs(s, toe_h=1.15, toe_len=1.0, width=1.05, sole_t=0.010)
-        up = boot_upper(s, base, u0, 0.122, pad=0.0055)
-        objs.append(C.blob(f"shoe_{tag}", up, (cx, 0.068, 0.010), (0.062, 0.072, 0.104), rub, res=5, relax=4))
-        objs.append(C.blob(f"sole_{tag}", so, (cx, 0.010, 0.012), (0.061, 0.014, 0.108), solem, res=4, relax=3))
-        objs.append(C.tube(f"collar_{tag}", leg_ring(up, cx, 0.119, -0.0005, n=26), [0.0040] * 26, rub, segs=7))
-        tab = leg_ring(up, cx, 0.118, 0.0010, n=3, a0=math.pi - 0.18, a1=math.pi + 0.18)
-        objs.append(C.tube(f"strap_{tag}", [tab[1] + np.array([0, -0.004, 0]), tab[1] + np.array([0, 0.004, 0])],
-                           [(0.0075, 0.0025)] * 2, rub, segs=4, ups=[np.array([0, 0, -1.0])] * 2))
-    rel = leather_relief(tread=True, grain=0.00004, gloss=True,
-                         seams=(lambda P, x: NMP.seam(P[:, 1] - 0.026, depth=0.0006)
-                                + NMP.seam(P[:, 1] - 0.034, depth=0.0005),))
-    return finish_shoes(objs, base, "v2-rain-boots", "Rain boots", rel, DEC, r_env=BOOT_ENV_R)
+        u0, so = foot_sdfs(s, toe_h=1.15, toe_len=1.0, width=1.05, sole_t=0.0068, bottom=0.010, sole_k=0.0025,
+                           sole_grow=0.0020)
+        up = boot_upper(s, base, u0, 0.104, pad=0.0040, r_env=RAIN_ENV_R)
+        objs.append(C.blob(f"shoe_{tag}", up, (cx, 0.062, 0.010), (0.062, 0.066, 0.104), rub, res=5, relax=4))
+        objs.append(C.blob(f"sole_{tag}", so, (cx, 0.0068, 0.012), (0.064, 0.010, 0.110), solem, res=4, relax=2))
+        objs.append(C.tube(f"collar_{tag}", leg_ring(up, cx, 0.1005, -0.0012, n=26), [0.0024] * 26, rub, segs=6))
+    rel = leather_relief(tread=True, grain=0.00006, gloss=False,
+                         seams=(lambda P, x: NMP.seam(P[:, 1] - 0.020, depth=0.0005),))
+    return finish_shoes(objs, base, "v2-rain-boots", "Rain boots", rel, DEC, r_env=RAIN_ENV_R + 0.0008)
 
 
 def low_shoe(base, s, toe_h=0.95, toe_len=1.0, width=1.0, sole_t=0.010, cap=SNEAKER_CAP):
@@ -546,53 +579,116 @@ def running_shoes(base):
     return finish_shoes(objs, base, "v2-running-shoes", "Running shoes", rel, DEC_PANEL)
 
 
+def foot_strap(f, c, e1, e2, th, lift, ends_down=0.0):
+    """Strap centre line ON the foot: rays from c (inside the foot) along cos(t) e1 + sin(t) e2 for t in th, each
+    stopped at the foot surface (rmax 7 cm: never reaches the other leg) and lifted `lift` off it. Returns points +
+    surface normals (the flat strap's thickness axis) -> the strap hugs the foot, no floating."""
+    th = np.asarray(th, float)
+    d = np.cos(th)[:, None] * np.asarray(e1, float)[None] + np.sin(th)[:, None] * np.asarray(e2, float)[None]
+    r = C.surface_along(f, c, d, rmax=0.07)
+    S = np.asarray(c, float)[None] + d * r[:, None]
+    N = C.normals(f, S)
+    P = S + N * lift
+    pts, ups = list(P), list(N)
+    if ends_down:                                   # strap ends dive into the footbed
+        pts = [pts[0] + np.array([0, -ends_down, 0])] + pts + [pts[-1] + np.array([0, -ends_down, 0])]
+        ups = [ups[0]] + ups + [ups[-1]]
+    return pts, ups
+
+
+def strap_ribbon(name, f, pts, ups, W, T, gap, mat, closed=False, nu=4, proj=None):
+    """Flat strap that follows the surface across its WIDTH too (a flat tube's edges dip into the skin on a
+    concave crease, e.g. where the chibi foot meets the shin): every cross-section sample is projected onto f,
+    bottom = surface + gap, top = bottom + 2T tapering to rounded edges. proj[i]=False: keep point i as given
+    (strap ends that dive into the footbed)."""
+    pts = [np.asarray(p, float) for p in pts]
+    n = len(pts)
+    proj = [True] * n if proj is None else proj
+    us = np.linspace(-1.0, 1.0, nu)
+    e = 0.35 + 0.65 * np.sqrt(np.clip(1 - us ** 4, 0, 1))
+    V, F = [], []
+    for i in range(n):
+        t = pts[(i + 1) % n if closed else min(i + 1, n - 1)] - pts[(i - 1) % n if closed else max(i - 1, 0)]
+        t /= np.linalg.norm(t)
+        N = np.asarray(ups[i], float)
+        b = np.cross(t, N)
+        b /= np.linalg.norm(b)
+        Q = pts[i][None] + b[None] * (us[:, None] * W)
+        if proj[i]:
+            Q = C.project(f, Q - N[None] * (gap + T))
+            Nq = C.normals(f, Q)
+            Q = Q + Nq * gap
+        else:
+            Nq = np.repeat(N[None], nu, 0)
+        top = Q + Nq * (2 * T * e)[:, None]
+        V += list(Q) + list(top[::-1])
+    m = 2 * nu
+    for i in range(n if closed else n - 1):
+        i2 = (i + 1) % n
+        for j in range(m):
+            a0, a1 = i * m + j, i * m + (j + 1) % m
+            F.append([a0, a1, i2 * m + (j + 1) % m, i2 * m + j])
+    if not closed:
+        F.append(list(range(m))[::-1])
+        F.append([(n - 1) * m + j for j in range(m)])
+    obj = C.mesh_obj(name, np.array(V), F, mat)
+    C.fix_normals(obj)
+    return obj
+
+
+def sandal_bed(s, t=0.0065, grow=0.004, k=0.0035):
+    """Sandal footbed: a thin slab (0..2t) a little wider / longer than the foot outline (the toe never sits on
+    the rim), small edge round (thin clay edge, not a pillow)."""
+    cx = s * FX
+    heel = C.sd_ellipsoid((cx, 0.056, -0.026), (0.050, 0.054, 0.056))
+    toe = C.sd_ellipsoid((cx, 0.036, 0.054), (0.053, 0.030, 0.078))
+
+    def bed(P):
+        Q = P.copy()
+        Q[:, 1] = 0.036
+        foot = C.smin_v(heel(Q), toe(Q), 0.035) - grow
+        return C.smax_v(foot, np.abs(P[:, 1] - t) - t, k)
+    return bed
+
+
 def sandals(base):
     """Sandals (clothing-sheet): beige footbed sole, two wide tan straps over the foot + an ankle strap with a
-    buckle (the foot shows)."""
+    buckle and a heel strap (the foot shows). Every strap is projected onto the foot surface (foot_strap)."""
     bed = C.material("main.036", "#d9c09b", 0.7)
     strap_m = C.material("accent.037", "#b28a5f", 0.6, sheen=0.2)
     buckle = C.material("detail.037", "#c9b07a", 0.35)
     objs = []
-    foot = lambda P: C.smax_v(base.f(P), P[:, 1] - 0.052, 0.006)     # noqa: E731  the foot only (no leg above)
+    f = base.f
+    GAP, T, W, WA = 0.0007, 0.0018, 0.0075, 0.0060      # skin gap, half thickness, half widths (foot / ankle)
     for s in (1, -1):
         tag, cx = ("L" if s > 0 else "R"), s * FX
-        _, so = foot_sdfs(s, sole_t=0.009)
-        objs.append(C.blob(f"sole_{tag}", so, (cx, 0.009, 0.014), (0.058, 0.013, 0.108), bed, res=4, relax=3))
-        for k, (z, w) in enumerate(((0.062, 0.0085), (0.030, 0.0080))):
-            # arch over the foot: height from a ray marched down onto the foot at the centre line, half-width from
-            # the foot width; strap frame = radial normal of the arch (never parallel to the strap)
-            o = np.array([cx, 0.11, z])
-            top = 0.05
-            for t in np.arange(0.0, 0.10, 0.0008):
-                if foot((o - np.array([0, t, 0]))[None])[0] < 0.0:
-                    top = o[1] - t
-                    break
-            half = 0.0
-            for t in np.arange(0.0, 0.08, 0.0008):
-                if foot(np.array([[cx + t, 0.022, z]]))[0] > 0.0:
-                    half = t
-                    break
-            a_x, b_y, y0 = half + 0.0045, (top - 0.014) + 0.0040, 0.014
-            pts, ups = [], []
-            for th in np.linspace(0.0, math.pi, 13):
-                d = np.array([math.cos(th) * a_x, math.sin(th) * b_y, 0])
-                n = np.array([math.cos(th) * b_y, math.sin(th) * a_x, 0])
-                pts.append(np.array([cx, y0, z]) + d)
-                ups.append(n / np.linalg.norm(n))
-            objs.append(C.tube(f"strap_{tag}{k}", pts, [(w * 1.5, 0.0034)] * len(pts), strap_m, segs=6, ups=ups))
-        ring = []
-        for a in np.linspace(math.pi / 2 - 0.2, 3 * math.pi / 2 + 0.2, 11):
-            d = np.array([math.sin(a) * s, 0, math.cos(a)])
-            o = np.array([cx, 0.060, CL.LEG_Z])
-            r = C.surface_along(base.f, o, d[None])[0]
-            ring.append(o + d * (r + 0.0026))
-        ring = [ring[0] + np.array([0, -0.045, 0])] + ring + [ring[-1] + np.array([0, -0.045, 0])]   # heel straps to the bed
-        rad = [np.array([q[0] - cx, 0, q[2] - CL.LEG_Z]) for q in ring]
-        rad = [r / max(np.linalg.norm(r), 1e-9) for r in rad]
-        objs.append(C.tube(f"strap_{tag}a", ring, [(0.0075, 0.0032)] * len(ring), strap_m, segs=6, ups=rad))
-        bc = ring[1] + np.array([s * 0.003, 0, 0.002])
-        objs.append(C.blob(f"buckle_{tag}", C.sd_box(bc, (0.0035, 0.0075, 0.0080), 0.0018), bc,
-                           (0.0035, 0.0075, 0.0080), buckle, res=1, relax=0))
+        so = sandal_bed(s)
+        objs.append(C.blob(f"sole_{tag}", so, (cx, 0.0065, 0.016), (0.064, 0.010, 0.116), bed, res=4, relax=3))
+        # v6 layout (strict 0 / pairs 0). t1p asked for ONE straight forefoot band + instep band/X instead; tried
+        # (0.056, 0.0, 1.55), (0.030, 0.30, 0.85) -> shredded in the foot/shin crease (shin front at z~0.055, toe dome
+        # z 0.055..0.093). See docs/handoff/cb-s2.md.
+        for k, (z0, tilt, wk) in enumerate(((0.080, 0.10, 1.25), (0.054, 0.0, 0.8))):
+            e2 = np.array([0.0, math.cos(tilt), -math.sin(tilt)])              # "up" inside the strap plane
+            c = np.array([cx, 0.016, z0])
+            pts, ups = foot_strap(f, c, (s, 0, 0), e2, np.linspace(0.0, math.pi, 15), GAP + T, ends_down=0.006)
+            pr = [False] + [True] * (len(pts) - 2) + [False]
+            objs.append(strap_ribbon(f"strap_{tag}{k}", f, pts, ups, W * wk, T, GAP, strap_m, proj=pr))
+        ca = np.array([cx, 0.050, 0.0])      # ankle strap low on the ankle: clear of the flex crease (idle/walk pokes)
+        th = np.linspace(0.0, 2 * math.pi, 17)
+        pts, ups = foot_strap(f, ca, (s, 0, 0), (0, 0, 1.0), th, GAP + 0.0015 + T)
+        objs.append(strap_ribbon(f"strap_{tag}a", f, pts[:-1], ups[:-1], WA, T, GAP + 0.0015, strap_m, closed=True))
+        hp, hu = [], []                                                        # heel strap: sole -> ankle ring
+        for y in np.linspace(0.013, 0.046, 6):
+            q, n = foot_strap(f, np.array([cx, y, 0.0]), (0, 0, -1.0), (s, 0, 0), [0.0], GAP + T)
+            hp.append(q[0])
+            hu.append(n[0])
+        hp = [hp[0] + np.array([0, -0.006, 0])] + hp
+        hu = [hu[0]] + hu
+        objs.append(strap_ribbon(f"strap_{tag}h", f, hp, hu, WA, T, GAP, strap_m, proj=[False] + [True] * (len(hp) - 1)))
+        q, n = foot_strap(f, ca, (s, 0, 0), (0, 0, 1.0), [0.35], GAP + 2 * T + 0.0027)
+        bc, bn = q[0], n[0]
+        objs.append(C.blob(f"buckle_{tag}", C.sd_box(bc, (0.0030, 0.0080, 0.0070), 0.0018), bc,
+                           (0.0030, 0.0080, 0.0070), buckle, res=1, relax=0))
     rel = {"sole_L": NMP.NM(lambda P, N: 0.0001 * NMP.value_noise(P, 400.0), 256),
            "sole_R": NMP.NM(lambda P, N: 0.0001 * NMP.value_noise(P, 400.0), 256)}
     return finish_shoes(objs, base, "v2-sandals", "Sandals", rel, {"sole_L": 0.5, "sole_R": 0.5})

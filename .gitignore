@@ -5,3 +5,5 @@ tsconfig.tsbuildinfo
 .DS_Store
 .claude/
 .vitest/
+__pycache__/
+*.pyc

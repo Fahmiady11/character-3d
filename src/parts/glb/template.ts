@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BONE_INDEX, boneIdFromName, isFingerBone, type BoneId } from '../../rig/bones';
 import { buildSkeleton, type RigDims, type RigInfo } from '../../rig/skeleton';
 import { createDefaultConfig } from '../../config/defaults';
+import { EXTRA_BONE_NAMES, HAIR_INDEX_BASE, extraBoneFromName, type ExtraBoneName } from '../../rig/hairBones';
 
 /**
  * A v2 GLB part reduced to plain data: one entry per skinned mesh, geometry in CHARACTER space at the
@@ -33,10 +34,36 @@ export interface PartMeshTemplate {
    */
   variant?: MeshVariant;
   /**
-   * Lighter level-of-detail copy (Blender custom property `cb_lod` = 1, docs/TRI-BUDGET.md §3.2), used only
-   * when the triangle budget fitter downgrades the part. Combines with `variant`. Undefined = full detail.
+   * Quality tier (SPEC Q77, docs/ARCHITECTURE.md "Quality tiers"; Blender custom property `cb_lod`):
+   * `'hi'` = HI copy (subdivided cage, viewport default / HI export), `1` = LITE copy (docs/TRI-BUDGET.md §3.2,
+   * used when the budget fitter downgrades the part), undefined (`cb_lod` absent / 0) = STD. Combines with `variant`.
    */
-  lod?: 1;
+  lod?: MeshLod;
+  /**
+   * Tier pairing key (Blender custom property `cb_key`, else the mesh name without `.NNN` / `_x` / `_hi` /
+   * `_lod1` suffixes, + the variant): a HI mesh replaces the STD mesh(es) with the same key; STD meshes without a
+   * HI counterpart are kept in HI builds (e.g. eyes when only the body skin was subdivided). Set by
+   * templateFromScene; hand-made templates may omit it (derived from name + variant).
+   */
+  key?: string;
+}
+
+/** `cb_lod` tag of a template mesh: `'hi'` = HI, `1` = LITE, undefined = STD. */
+export type MeshLod = 'hi' | 1;
+
+/** Parse a `cb_lod` extras value: 'hi' (any case) → 'hi'; 1 / '1' → 1; absent / 0 / anything else → STD. */
+export function parseLod(v: unknown): MeshLod | undefined {
+  if (typeof v === 'string' && v.trim().toLowerCase() === 'hi') return 'hi';
+  return Number(v) === 1 ? 1 : undefined;
+}
+
+/** Pairing key of a template mesh (PartMeshTemplate.key, else derived). */
+export const keyOf = (m: Pick<PartMeshTemplate, 'name' | 'variant' | 'key'>): string => m.key ?? meshKey(m.name, m.variant);
+
+/** Tier pairing key of a mesh (see PartMeshTemplate.key). */
+export function meshKey(name: string, variant: MeshVariant | undefined, cbKey?: unknown): string {
+  const base = typeof cbKey === 'string' && cbKey ? cbKey : name.replace(/\.\d+$/, '').replace(/_x$/, '').replace(/_(hi|lod1)$/i, '');
+  return `${variant ?? ''}|${base}`;
 }
 
 export type MeshVariant = 'hat' | 'nohat';
@@ -45,6 +72,12 @@ export interface PartTemplate {
   meshes: PartMeshTemplate[];
   /** Grip sockets (Q68c, docs/ARCHITECTURE.md "Grip sockets"): default-rig character-space points. */
   grips?: GripPoint[];
+  /**
+   * Hair bones (SPEC Q74, docs/ARCHITECTURE.md "Hair bones"): rest position (character space, default rig) of
+   * every hair joint the part's skins reference. Mesh skin indices of these joints are
+   * HAIR_INDEX_BASE + HAIR_BONE_NAMES.indexOf(name) until the build appends the bones to the skeleton.
+   */
+  hairBones?: Map<ExtraBoneName, THREE.Vector3>;
 }
 
 /** `cb_grip` = palm point of the holding hand; `cb_grip_L` / `cb_grip_R` = reach targets for that hand. */
@@ -124,19 +157,29 @@ function toCharacterSpace(g: THREE.BufferGeometry, m: THREE.Matrix4): void {
 export function templateFromScene(scene: THREE.Object3D, label = 'part', facePlate?: FacePlateInfo): PartTemplate {
   scene.updateMatrixWorld(true);
   const meshes: PartMeshTemplate[] = [];
+  const hairBones = new Map<ExtraBoneName, THREE.Vector3>();
   scene.traverse((o) => {
     const mesh = o as THREE.SkinnedMesh;
     if (!(mesh as THREE.Mesh).isMesh) return;
     const name = (mesh.userData.name as string | undefined) ?? mesh.name;
     if (!mesh.isSkinnedMesh) throw new Error(`GLB part ${label}: mesh "${name}" is not skinned`);
-    const remap = mesh.skeleton.bones.map((b) => {
+    const remap = mesh.skeleton.bones.map((b, j) => {
       const id = boneIdFromName(b.name);
-      if (!id) throw new Error(`GLB part ${label}: unknown joint "${b.name}"`);
-      return BONE_INDEX[id];
+      if (id) return BONE_INDEX[id];
+      const hair = extraBoneFromName(b.name);
+      if (!hair) throw new Error(`GLB part ${label}: unknown joint "${b.name}"`);
+      // bind pose of the joint in the geometry's character space (same space bindMatrix maps the vertices to);
+      // only the position is kept: rig bones have identity rest rotation
+      const bind = mesh.skeleton.boneInverses[j]!.clone().invert();
+      const p = new THREE.Vector3().setFromMatrixPosition(bind);
+      const prev = hairBones.get(hair);
+      if (prev && prev.distanceTo(p) > 1e-4) throw new Error(`GLB part ${label}: joint "${hair}" bound at two positions`);
+      hairBones.set(hair, p);
+      return HAIR_INDEX_BASE + EXTRA_BONE_NAMES.indexOf(hair);
     });
     const src = mesh.geometry;
     const g = new THREE.BufferGeometry();
-    for (const key of ['position', 'normal', 'uv', 'skinWeight', '_cover', '_vid']) {
+    for (const key of ['position', 'normal', 'uv', 'skinWeight', '_cover', '_vid', SRC_INDEX_ATTR]) {
       const a = src.getAttribute(key);
       if (a) g.setAttribute(key, (a as THREE.BufferAttribute).clone());
     }
@@ -177,12 +220,49 @@ export function templateFromScene(scene: THREE.Object3D, label = 'part', facePla
     // UVs are kept on every mesh (not only normal-mapped ones): the UV-checker view mode (Q66) shows them.
     const v = mesh.userData.cb_variant ?? mesh.parent?.userData?.cb_variant;
     const variant = v === 'hat' || v === 'nohat' ? (v as MeshVariant) : undefined;
-    const lod = Number(mesh.userData.cb_lod ?? mesh.parent?.userData?.cb_lod) === 1 ? { lod: 1 as const } : {};
-    meshes.push({ name, region, color, geometry: g, morphNames, ...normal, ...(variant ? { variant } : {}), ...lod });
+    const lodTag = parseLod(mesh.userData.cb_lod ?? mesh.parent?.userData?.cb_lod);
+    const lod = lodTag !== undefined ? { lod: lodTag } : {};
+    if (lodTag === 'hi') hiCoverIds(g, mesh, label, name);
+    else g.deleteAttribute(SRC_INDEX_ATTR);
+    const key = meshKey(name, variant, mesh.userData.cb_key ?? mesh.parent?.userData?.cb_key);
+    meshes.push({ name, region, color, geometry: g, morphNames, key, ...normal, ...(variant ? { variant } : {}), ...lod });
   });
-  conformMouthHeadMorphs(meshes);
+  conformMouthHeadMorphs(meshes.filter((m) => m.lod !== 'hi'));
+  const hiMouths = meshes.filter((m) => m.lod === 'hi' && m.region === 'mouth');
+  if (hiMouths.length) {
+    const body = meshes.find((m) => m.lod === 'hi' && isBodySkin(m)) ?? meshes.find((m) => m.lod === undefined && isBodySkin(m));
+    if (body) conformMouthHeadMorphs([body, ...hiMouths]);
+  }
   const grips = readGrips(scene);
-  return grips.length ? { meshes, grips } : { meshes };
+  return { meshes, ...(grips.length ? { grips } : {}), ...(hairBones.size ? { hairBones } : {}) };
+}
+
+/** glTF vertex attribute `_CB_SRC_INDEX` (GLTFLoader lower-cases custom attributes). */
+export const SRC_INDEX_ATTR = '_cb_src_index';
+
+/**
+ * Cover ids of a HI mesh (docs/ARCHITECTURE.md "Quality tiers"): the body's cover culling works on `_vid` = STD body
+ * vertex id (the id space of the manifest `coverBody` lists). A HI body vertex carries the STD vertex id it derives from
+ * (`cb_src_index`): per-vertex attribute `_CB_SRC_INDEX`, or an extras array `cb_src_index` (mesh node, mesh or
+ * primitive extras; glTF vertex order), or `_vid` directly. Written to `_vid` so `cullCovered` needs no HI path.
+ * Negative ids = never hidden. A HI mesh with none of these simply isn't culled.
+ */
+function hiCoverIds(g: THREE.BufferGeometry, mesh: THREE.Mesh, label: string, name: string): void {
+  const n = g.getAttribute('position').count;
+  const attr = g.getAttribute(SRC_INDEX_ATTR);
+  const extras = (mesh.userData.cb_src_index ?? mesh.parent?.userData?.cb_src_index ?? mesh.geometry.userData?.cb_src_index) as unknown;
+  let ids: ArrayLike<number> | null = null;
+  if (attr) {
+    ids = Array.from({ length: attr.count }, (_, i) => attr.getX(i));
+  } else if (Array.isArray(extras) || ArrayBuffer.isView(extras)) {
+    ids = extras as ArrayLike<number>;
+  }
+  g.deleteAttribute(SRC_INDEX_ATTR);
+  if (!ids) return; // `_vid` authored directly (or no cover contract on this mesh)
+  if (ids.length !== n) throw new Error(`GLB part ${label}: HI mesh "${name}" cb_src_index has ${ids.length} entries for ${n} vertices`);
+  const vid = new Float32Array(n);
+  for (let i = 0; i < n; i++) vid[i] = Math.round(Number(ids[i]));
+  g.setAttribute('_vid', new THREE.BufferAttribute(vid, 1));
 }
 
 /**
@@ -194,8 +274,10 @@ export function templateFromScene(scene: THREE.Object3D, label = 'part', facePla
  */
 const MOUTH_GAP = 0.0006;
 
+const isBodySkin = (m: PartMeshTemplate) => m.region === 'skin' && (m.name === 'body' || keyOf(m) === '|body');
+
 function conformMouthHeadMorphs(meshes: PartMeshTemplate[]): void {
-  const body = meshes.find((m) => m.region === 'skin' && m.name === 'body');
+  const body = meshes.find((m) => isBodySkin(m) && m.lod === undefined) ?? meshes.find(isBodySkin);
   if (!body?.geometry.index) return;
   const bPos = body.geometry.getAttribute('position');
   const bIdx = body.geometry.index;

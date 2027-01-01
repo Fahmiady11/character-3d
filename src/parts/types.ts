@@ -1,4 +1,4 @@
-import type { DetailLevel } from './budget';
+import type { DetailLevel, QualityTier } from './budget';
 import type * as THREE from 'three';
 import type { CharacterConfig, MeshSlotId, SlotParams } from '../config/schema';
 import type { RigInfo } from '../rig/skeleton';
@@ -21,7 +21,10 @@ export interface PartContext {
   rig: RigInfo;
   config: CharacterConfig;
   materials: MaterialFactory;
-  /** Detail level picked by the triangle budget fitter (src/parts/budget.ts). Default 'full'. */
+  /**
+   * Detail level: the quality tier's level (SPEC Q77: 'hi' | 'full' = STD | 'lod1' = LITE), possibly lowered by the
+   * triangle budget fitter (src/parts/budget.ts). Default 'full'. Parts lacking that copy build STD.
+   */
   detail?: DetailLevel;
 }
 
@@ -51,4 +54,11 @@ export interface PartPreset {
    * variant (the budget fitter then leaves it at full detail and reports it).
    */
   lighterTriangles?(ctx: PartContext, params: SlotParams): number | null;
+  /**
+   * Triangles of the part built at `tier` for this selection (before body culling), or null when it ships no copy
+   * of that tier (SPEC Q77; GLB presets). Absent = procedural: STD only (+ `lighterTriangles` for LITE).
+   */
+  tierTriangles?(ctx: PartContext, params: SlotParams, tier: QualityTier): number | null;
+  /** Tier the part actually builds at for `ctx.detail` (fallback STD). Absent = derived from `lighterTriangles`. */
+  tierOf?(ctx: PartContext, params: SlotParams): QualityTier;
 }

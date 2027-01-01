@@ -123,7 +123,19 @@ export class SkinProbe {
       const n = m.geometry.getAttribute('position').count;
       for (let i = 0; i < n; i++) this.verts.push({ m, i });
     }
-    const rest = this.skin(1).map((x) => x.p);
+    // Weld: a GLB splits a vertex at every UV / normal seam into coincident copies (same position, weights and
+    // morphs). Keep one per (mesh, rest position) so the profile slab centres, the ≥ 6-point slab threshold and
+    // every centroid() depend on the SHAPE only, not on how many seams the export happened to cut (rev12 body:
+    // same surface as rev11, but ~90 more seam copies in each hand moved the hand / slab centroids by mm).
+    const all = this.skin(1).map((x) => x.p);
+    const seen = new Set<string>();
+    const keepIdx: number[] = [];
+    all.forEach((p, k) => {
+      const key = `${this.verts[k]!.m.uuid}:${Math.round(p.x * 1e6)},${Math.round(p.y * 1e6)},${Math.round(p.z * 1e6)}`;
+      if (!seen.has(key)) { seen.add(key); keepIdx.push(k); }
+    });
+    this.verts = keepIdx.map((k) => this.verts[k]!);
+    const rest = keepIdx.map((k) => all[k]!);
     const armW = this.verts.map(({ m, i }) => armWeights(m, i));
     rest.forEach((p, k) => {
       const [wl, wr] = armW[k]!;

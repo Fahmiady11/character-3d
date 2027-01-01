@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { editorStore, useEditor } from '../store/editorStore';
 import { AnimationBar } from './AnimationBar';
 import { ExportDialog } from './ExportDialog';
+import { RigPanel } from './RigPanel';
 import { SlotList } from './SlotList';
 import { SlotPanel } from './SlotPanel';
 import { Toolbar } from './Toolbar';
@@ -51,6 +52,7 @@ export function App() {
       <SlotList />
       <main className="viewport">
         <Viewport />
+        <RigPanel />
       </main>
       <SlotPanel />
       <AnimationBar />

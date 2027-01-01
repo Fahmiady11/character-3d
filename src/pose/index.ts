@@ -48,15 +48,15 @@ export const POSE_PRESETS: Record<PoseId, PosePreset> = {
     // Q62: arms hang relaxed close to the body — just clear of the tee's bell hem (no A-pose).
     id: 'stand', label: 'Stand',
     bones: {
-      LeftArm: [8, 10, -56], LeftForeArm: [10, 6, -1], RightArm: [4, -8, 56], RightForeArm: [4, -6, 0],
+      LeftArm: [5, 10, -56], LeftForeArm: [7, 9, -1], RightArm: [4, -7, 56], RightForeArm: [4, -6, 0],
       Spine1: [2, 0, 0], Head: [-2, 0, 0],
     },
     fit: {
-      slender: { LeftArm: [2, -12, 8], LeftForeArm: [0, -16, -8], RightArm: [-2, 9, 0], RightForeArm: [8, 8, 0] },
-      muscular: { LeftArm: [10, 1, 8], LeftForeArm: [8, -3, 19], RightArm: [-17, 8, -14], RightForeArm: [14, -14, -10] },
-      chubby: { LeftArm: [-2, 3, 8], LeftForeArm: [9, -8, 0], RightArm: [-3, 3, -6], RightForeArm: [-11, 2, 1] },
+      slender: { LeftArm: [2, -12, 8], LeftForeArm: [0, -16, -8], RightArm: [-5, 9, 0], RightForeArm: [8, 8, 0] },
+      muscular: { LeftArm: [13, 1, 8], LeftForeArm: [8, -3, 19], RightArm: [-17, 8, -14], RightForeArm: [14, -14, -10] },
+      chubby: { LeftArm: [-7, 3, 8], LeftForeArm: [9, -8, 0], RightArm: [-3, 3, -6], RightForeArm: [-11, 2, 1] },
       toddler: { LeftArm: [-2, -1, 8], LeftForeArm: [-2, -16, -4], RightArm: [17, -12, -2], RightForeArm: [0, 17, -8] },
-      female: { LeftArm: [-7, 6, 0], LeftForeArm: [-6, -8, 0], RightArm: [-5, 0, 0], RightForeArm: [-3, 0, -1] },
+      female: { LeftArm: [-7, 6, 0], LeftForeArm: [-6, -8, 0], RightArm: [1, 0, 0], RightForeArm: [-3, 0, -1] },
     },
   },
   wave: {
@@ -96,13 +96,13 @@ export const POSE_PRESETS: Record<PoseId, PosePreset> = {
     // Hands on the waist sides, elbows flared out and slightly back.
     id: 'hands_on_hips', label: 'Hands on hips',
     bones: {
-      LeftArm: [11, 29, -33], LeftForeArm: [-7, 0, -69], LeftHand: [-24, -28, 2], RightArm: [12, -30, 33],
-      RightForeArm: [-7, 4, 69], RightHand: [-16, 28, -2], Spine1: [-3, 0, 0], Head: [-4, 0, 0],
+      LeftArm: [11, 29, -33], LeftForeArm: [-7, 1, -69], LeftHand: [-24, -28, 2], RightArm: [12, -30, 33],
+      RightForeArm: [-6, 4, 69], RightHand: [-16, 28, -2], Spine1: [-3, 0, 0], Head: [-4, 0, 0],
     },
     fit: {
       slender: { LeftArm: [-2, -9, 0], LeftForeArm: [1, 10, 0], LeftHand: [-12, 0, 0], RightArm: [0, 10, -1], RightForeArm: [0, 4, 0], RightHand: [-8, 0, 0] },
-      muscular: { LeftArm: [8, -4, 0], LeftForeArm: [-4, 8, 0], LeftHand: [8, -8, 0], RightArm: [14, 8, 0], RightForeArm: [-8, -3, 0] },
-      chubby: { LeftArm: [7, 3, 8], LeftForeArm: [1, 0, -8], LeftHand: [-14, 0, 0], RightArm: [8, 0, -8], RightForeArm: [2, 7, 8], RightHand: [-15, 0, 0], RightShoulder: [0, -2, 0], LeftShoulder: [-1, 0, 0] },
+      muscular: { LeftArm: [14, -1, 1], LeftForeArm: [2, 10, 0], LeftHand: [8, -2, -1], RightArm: [14, 12, 0], RightForeArm: [-8, -6, 0], RightHand: [0, -1, 0], LeftShoulder: [0, 3, 0] },
+      chubby: { LeftArm: [7, 3, 8], LeftForeArm: [0, 0, -8], LeftHand: [-14, 0, 0], RightArm: [11, -3, -8], RightForeArm: [-1, 7, 8], RightHand: [-15, 0, 0], RightShoulder: [0, -2, 0], LeftShoulder: [-1, 0, 0] },
       toddler: { LeftArm: [8, 1, -1], LeftForeArm: [-8, -2, 0], LeftHand: [-4, 0, 0], RightArm: [7, -6, 0], RightForeArm: [-2, 2, 0], RightHand: [-2, 2, 0], LeftShoulder: [-1, 0, 0] },
       female: { LeftArm: [-1, -9, 0], LeftHand: [-16, 0, 0], RightArm: [2, 7, 0], RightForeArm: [0, 1, 0], RightHand: [-16, -1, -2], LeftForeArm: [-1, 0, 0], RightShoulder: [0, -2, 0] },
     },
@@ -114,15 +114,15 @@ export const POSE_PRESETS: Record<PoseId, PosePreset> = {
     bones: {
       Spine1: [-2, 0, 0], Head: [2, 0, 0], LeftUpLeg: [-90, -4, 0], RightUpLeg: [-90, 4, 0],
       LeftLeg: [90, 0, 0], RightLeg: [90, 0, 0], LeftFoot: [-10, 0, 0], RightFoot: [-10, 0, 0],
-      LeftArm: [-10, 8, -58], LeftForeArm: [53, -21, 6], LeftHand: [61, -33, 63], RightArm: [-14, -6, 60],
-      RightForeArm: [53, 12, -4], RightHand: [58, 28, -62], LeftShoulder: [0, 1, 0], RightShoulder: [0, 3, 1],
+      LeftArm: [-10, 8, -58], LeftForeArm: [53, -21, 6], LeftHand: [61, -33, 63], RightArm: [-14, -5, 60],
+      RightForeArm: [53, 11, -4], RightHand: [56, 31, -63], LeftShoulder: [0, 1, 0], RightShoulder: [0, 3, 1],
     },
     fit: {
-      slender: { LeftArm: [8, -6, 0], LeftForeArm: [0, -13, 0], LeftHand: [-8, -4, 0], RightArm: [0, 12, 0], RightForeArm: [-3, -6, -1], RightHand: [1, 9, 0], RightShoulder: [0, 3, 0], LeftShoulder: [-6, -2, 0] },
-      muscular: { LeftArm: [-4, -2, 2], LeftForeArm: [-12, 16, -5], LeftHand: [11, -5, -11], RightArm: [-1, 3, -9], RightForeArm: [11, -7, -2], RightHand: [5, 8, 4], LeftShoulder: [3, -1, 0], RightShoulder: [0, 6, 0] },
-      chubby: { LeftArm: [7, 9, 6], LeftForeArm: [-5, 7, -2], LeftHand: [20, 9, 9], RightArm: [12, 7, 0], RightForeArm: [-11, -13, -2], RightHand: [-4, 2, -7], LeftShoulder: [-6, -8, 0], RightShoulder: [0, 3, 0] },
-      toddler: { LeftArm: [-10, -13, 0], LeftForeArm: [0, 6, 0], LeftHand: [7, 1, -2], RightArm: [4, -1, 0], RightForeArm: [-7, -7, 0], RightHand: [3, -5, 0], RightShoulder: [0, 1, 0] },
-      female: { LeftArm: [0, -14, 0], LeftForeArm: [0, -9, 0], LeftHand: [-5, 15, -1], RightArm: [0, 2, -1], RightForeArm: [2, 0, -7], RightHand: [5, 3, 0], LeftShoulder: [0, 3, 0], RightShoulder: [1, -1, 0] },
+      slender: { LeftArm: [8, -7, 0], LeftForeArm: [0, -11, 0], LeftHand: [-8, -4, 0], RightArm: [0, 12, 0], RightForeArm: [-3, -6, -1], RightHand: [1, 9, 0], RightShoulder: [1, 3, 0], LeftShoulder: [-6, -8, 0] },
+      muscular: { LeftArm: [-4, -3, 2], LeftForeArm: [-13, 19, -5], LeftHand: [11, -5, -11], RightArm: [-1, 3, -9], RightForeArm: [11, -7, -2], RightHand: [5, 8, 4], LeftShoulder: [-3, -4, 0], RightShoulder: [0, 6, 0] },
+      chubby: { LeftArm: [7, 2, 6], LeftForeArm: [-5, 7, -2], LeftHand: [20, 10, 4], RightArm: [6, 16, 0], RightForeArm: [-4, -22, 0], RightHand: [-6, 3, -6], LeftShoulder: [-6, -11, 0], RightShoulder: [0, 9, 0] },
+      toddler: { LeftArm: [-10, -13, 0], LeftForeArm: [0, 6, 0], LeftHand: [7, 1, -2], RightArm: [5, -2, 0], RightForeArm: [-7, -7, 0], RightHand: [3, -5, 0], RightShoulder: [1, 1, 0] },
+      female: { LeftArm: [0, -8, 0], LeftForeArm: [0, -9, 0], LeftHand: [-5, 16, -2], RightArm: [0, 4, -1], RightForeArm: [2, 0, -7], RightHand: [5, 7, 0], LeftShoulder: [0, 3, 0], RightShoulder: [1, -3, 0] },
     },
   },
   walk_step: {

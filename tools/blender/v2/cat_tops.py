@@ -264,9 +264,9 @@ def chest_pocket(shell, mat, name="pocket", rect=None):
         for i in range(nu):
             u, v = i / (nu - 1) - 0.5, j / (nv - 1) - 0.5
             x, y = cx + u * w, cy + v * h
-            V.append(ray_front(bvh, x, y, out=0.0018))      # lifted over the DECIMATED shell (rays hit the source)
+            V.append(ray_front(bvh, x, y, out=0.0026))      # lifted over the DECIMATED shell (rays hit the source)
     F = [[j * nu + i, j * nu + i + 1, (j + 1) * nu + i + 1, (j + 1) * nu + i] for j in range(nv - 1) for i in range(nu - 1)]
-    o = C.mesh_obj(name, np.array(V), F, mat)
+    o = C.mesh_obj(name, smooth_grid(np.array(V), nu, nv), F, mat)
     C.fix_normals(o, outward_from=(cx, cy, 0.0))
     CL.solidify(o, 0.0011, 1.0).use_even_offset = False   # even offset spiked the corners on the curved chest
     o["layer"] = 3
@@ -289,7 +289,8 @@ def weigh_top_part(o, base, shell=None):
     """Patch pockets / plackets copy the weights of the nearest SHIRT vertex (they must move exactly with the cloth
     under them). Nearest-BODY weights picked up the arm near the armpit and dragged the pocket corner; a rigid chest
     bone let the shirt swallow it when the arms hang down (user-found 'dented pocket', Q65)."""
-    if shell is not None and o.name.startswith(("pocket", "placket", "button", "hem_band", "cuff_")):
+    if shell is not None and o.name.startswith(("pocket", "kpocket", "placket", "button", "hem_band", "cuff_", "string",
+                                                "aglet", "collar", "hood_bead")):
         from mathutils.kdtree import KDTree
         from mathutils import Vector
         S = C.get_verts3(shell)
@@ -334,7 +335,7 @@ def pose_aware_weights(o, lap=0.35, under=0.15, lap_back=0.0):
     low = CL.smoothstep(0.36, 0.31, P[:, 1])
     # front: `lap` (over the lap); sides + back: `lap_back` (sit: the seat / hip of the trousers rotates with the
     # thigh and poked through a hips-only hem at the back corners - Q65 sit sheet)
-    hem = low * (lap_back / lap + (1 - lap_back / lap) * CL.smoothstep(-0.02, 0.05, P[:, 2]))
+    hem = low * (lap_back / lap + (1 - lap_back / lap) * CL.smoothstep(-0.06, 0.08, P[:, 2]))   # wide: no side kink
     ax = np.abs(P[:, 0])
     # underside near the armpit only: on the outer sleeve / cuff the chest share made the sleeve lag when the arms
     # go up (jump: upper-arm skin 5-7 mm through the cuff underside) -> fade out before the cuff
@@ -457,7 +458,7 @@ def rib_cuffs(shell, mat, sleeve_x, rw=0.0045, rh=0.0110, out_push=0.0008, inset
     out = []
     for s in (1, -1):
         o = CL.loop_band(f"{name}_{'L' if s > 0 else 'R'}", shell, lambda c, s=s: c[0] * s > sleeve_x - 0.02, rw, rh,
-                         mat, out_push=out_push, smooth=3, keep_radius=True)
+                         mat, out_push=out_push, smooth=6, keep_radius=True)   # smoother rim (Q65: jaggy in side view)
         P = C.get_verts3(o)
         P[:, 0] -= s * inset
         C.set_verts3(o, P)
@@ -492,6 +493,22 @@ def knit_relief(rib_objs, cuffs, sleeve_x, stitch=0.0028):
 SWEATER_RED = "#c4453a"
 
 
+def weigh_long_top(sh, objs, base):
+    """Tee weighting contract for every top: shell = body weights + pose-aware hem/underside shares; bands, cuffs,
+    pockets take the shell's own (edge-loop) weights; the rest (ribs, hood, strings) the body's."""
+    PL.weight_like_body(sh, base)
+    pose_aware_weights(sh)
+    for o in objs:
+        if o is sh:
+            continue
+        if o.name.startswith(("string", "aglet")):
+            RG.rigid(o, "Spine2", base.arm)        # cords hang off the chest: no shoulder / head bones (posed kink)
+        elif o.name.startswith(("hem_band", "cuff_", "kpocket", "pocket", "placket", "button", "collar", "hood_bead")):
+            weigh_top_part(o, base, sh)
+        else:
+            PL.weight_like_body(o, base)
+
+
 def sweater(base):
     """Sweater / pullover (clothing-sheet): chunky knit, long sleeves to the wrist following the slim forearm, rib
     cuffs, rib crew collar, deep rib hem band; the body blouses slightly over the hem rib."""
@@ -499,18 +516,19 @@ def sweater(base):
     sx = WRIST_X - 0.008
     sh = build_top_shell(base, sx, m, ease=0.004, thick=0.0045)
     box_torso(sh, ease=0.003)
+    seat_ease(sh, base.f)
     enforce_offset(sh, base.f)
     cuffs = rib_cuffs(sh, m, sx, out_push=-0.0012, rw=0.0050, rh=0.0125)   # rib gathers in at the wrist
-    rib = crew_rib(sh, m, base.f, rw=0.0080, rh=0.0110, out_push=0.0016)
+    rib = crew_rib(sh, m, base.f, rw=0.0080, rh=0.0110, out_push=0.0016, hug=0.0112)   # inner side 3 mm off the neck (poses)
     hem = hem_band(sh, m, lift=0.0145, rw=0.0048, rh=0.0145, out_push=0.0004)
     objs = [sh] + cuffs + [rib, hem]
     relief = knit_relief(rib, cuffs, sx)
+    weigh_long_top(sh, objs, base)
     for o in objs:
-        PL.weight_like_body(o, base)
         C.add_subsurf(o, 0, 1)
         RG.order_modifiers(o)
-    return PL.Part("top", "v2-sweater", "Sweater", objs, decimate={"shirt": 0.64, "cuff_": 0.85},
-                   cover_keep=neck_keep, normal_maps=NMP.with_clay(relief))
+    return PL.Part("top", "v2-sweater", "Sweater", objs, decimate={"shirt": 0.64, "cuff_": 0.9, "hem_band": 0.85},
+                   cover_keep=tee_neck_keep, cover_erode=1, normal_maps=NMP.with_clay(relief))
 
 
 # ------------------------------------------------------------------------------------------ hoodie ----
@@ -555,43 +573,87 @@ def kangaroo_pocket(shell, mat):
     return o
 
 
-def hood(base, mat):
+def hood(base, mat, shell=None):
     """Hood lying down on the upper back (clothing-sheet hoodie): a soft thick mass behind the neck + a rolled
     opening rim crossing over at the front of the neck."""
-    off = lambda P: base.f(P) - 0.012           # noqa: E731  outside the body (+ shirt layer)
-    E = C.sd_ellipsoid((0, 0.612, -0.054), (0.100, 0.056, 0.052))
+    # draped volume lying ON the upper back + shoulder tops (Q65 r2: the old ellipsoid read as a ball behind the
+    # neck): a shell between body+inner and body+outer, thickest at the fold near the neck, masked to a wide,
+    # flat region of the back; its inner side starts right at the neck rib (no dark slit at the back of the neck)
+    reg = C.sd_ellipsoid((0, 0.585, -0.060), (0.125, 0.062, 0.090))
 
     def g(P):
-        d = C.smax_v(E(P), -off(P), 0.010)
-        return C.smax_v(d, 0.548 - P[:, 1], 0.010)
-    hd = C.blob("hood", g, (0, 0.612, -0.058), (0.102, 0.060, 0.054), mat, res=4, relax=3)
+        d = base.f(P)
+        t = 0.016 + 0.008 * CL.smoothstep(0.55, 0.615, P[:, 1])       # soft VOLUME: 16-24 mm off the back (Q65 r3)
+        t = 0.006 + (t - 0.006) * CL.smoothstep(0.0, 0.012, -reg(P))   # only the last 12 mm thin (under the edge bead)
+        inner = 0.004 + 0.006 * CL.smoothstep(0.60, 0.56, P[:, 1])     # hugs the neck at the top edge
+        band = C.smax_v(d - (inner + t), inner - d, 0.004)
+        e = C.smax_v(band, reg(P), 0.016)                              # (no sawtooth rim at the shoulder side)
+        return C.smax_v(e, P[:, 2] + 0.012, 0.016)                     # back only
+    hd = C.blob("hood", g, (0, 0.585, -0.062), (0.136, 0.072, 0.092), mat, res=4, relax=8)   # cage encloses the region (no sawtooth edge)
     pts = []
-    for th in np.radians(np.linspace(-115, 115, 15)):
+    for th in np.radians(np.linspace(-100, 100, 13)):   # rim ends before the back (no knob behind the neck)
         y = 0.622 - 0.030 * max(0.0, math.cos(th)) ** 2
         o3 = np.array([0, y, 0.004])
         d = np.array([math.sin(th), 0, math.cos(th)])
         r = C.surface_along(base.f, o3, d[None])[0] + 0.011
         pts.append(o3 + d * r)
-    rim = C.tube("hood_rim", pts, [(0.0110, 0.0075)] * len(pts), mat, segs=6)
-    for o in (hd, rim):
+    pts = np.array(pts)
+    for _ in range(4):                                   # smooth rim line (the body SDF made it wavy)
+        pts[1:-1] = 0.5 * pts[1:-1] + 0.25 * (pts[:-2] + pts[2:])
+    rim = C.tube("hood_rim", list(pts), [(0.0110, 0.0075)] * len(pts), mat, segs=6)
+    out = [hd, rim]
+    # rounded rolled EDGE BEAD (Q65 r3): a ~7 mm tube along the hood's outline, sitting on the shirt, so the hood
+    # ends in a clean round silhouette (hides the blob edge); the top of the outline meets the neck rib (no bead)
+    bvh = CL.rest_bvh([shell]) if shell is not None else None
+    if bvh is not None:
+        cx, cy, ax, ay = 0.0, 0.585, 0.118, 0.057
+        bead = []
+        for ph in np.radians(np.linspace(160, 380, 21)):          # sides + bottom (sin < ~0.34 at the ends)
+            x, y = cx + ax * math.cos(ph), cy + ay * math.sin(ph)
+            hit = bvh.ray_cast(C.to_bl(np.array([x, y, -0.35])), C.to_bl(np.array([0, 0, 1.0])), 0.5)
+            if hit[0] is None:
+                continue
+            q = C.np_from_bl(np.array([hit[0][:]]))[0]
+            n = C.np_from_bl(np.array([hit[1][:]]))[0]
+            n = n if n[2] < 0 else -n
+            bead.append(q + n * 0.0045)
+        if len(bead) > 4:
+            B = np.array(bead)
+            for _ in range(3):
+                B[1:-1] = 0.5 * B[1:-1] + 0.25 * (B[:-2] + B[2:])
+            tb = C.tube("hood_bead", list(B), [0.0035] * len(B), mat, segs=6)
+            out.append(tb)
+    for o in out:
         o["layer"] = 3
-    return [hd, rim]
+    return out
 
 
-def drawstrings(base, mat):
+def drawstrings(base, mat, shell=None, r_cord=0.0016, gap=0.0018):
+    """Round cream cords (~3 mm) LYING on the shirt front (gap mm off the actual shell, following the chest/belly
+    curve, smoothed), from just under the neck rib, ending in a rounded aglet (tapered tube). Rigid to Spine2
+    (weigh_long_top): posed shoulder/head weights had kinked them."""
+    bvh = CL.rest_bvh([shell]) if shell is not None else None
     out = []
     for s in (1, -1):
-        x = s * 0.020
-        top = np.array([x, 0.595, 0.0])
-        r = C.surface_along(base.f, np.array([x, 0.595, 0.004]), np.array([[0, 0, 1.0]]))[0] + 0.016
         pts = []
-        for y in np.linspace(0.594, 0.505, 6):
-            rr = C.surface_along(base.f, np.array([x, y, 0.004]), np.array([[0, 0, 1.0]]))[0] + 0.0175
-            pts.append(np.array([x + s * 0.004 * (0.594 - y) / 0.09, y, 0.004 + max(rr, r * 0.0 + rr)]))
-        out.append(C.tube(f"string_{'L' if s > 0 else 'R'}", pts, [0.0032] * len(pts), mat, segs=5))
-        tip = pts[-1] + np.array([0, -0.0045, 0.0])          # overlaps the cord end (no floating aglet)
-        out.append(C.blob(f"aglet_{'L' if s > 0 else 'R'}", C.sd_ellipsoid(tip, (0.0040, 0.0080, 0.0040)), tip,
-                          (0.0040, 0.0080, 0.0040), mat, res=1, relax=1))
+        for y in np.linspace(0.590, 0.512, 8):        # starts below the rib edge (no cap speck on the rib)
+            x = s * (0.020 + 0.0035 * (0.590 - y) / 0.078)
+            if bvh is not None:
+                q = ray_front(bvh, x, y, out=gap + r_cord)
+            else:
+                rr = C.surface_along(base.f, np.array([x, y, 0.004]), np.array([[0, 0, 1.0]]))[0] + 0.0175
+                q = np.array([x, y, 0.004 + rr])
+            pts.append(q)
+        P = np.array(pts)
+        for _ in range(3):                             # smooth the curve (no kinks from the shell facets)
+            P[1:-1] = 0.5 * P[1:-1] + 0.25 * (P[:-2] + P[2:])
+        pts = list(P)
+        out.append(C.tube(f"string_{'L' if s > 0 else 'R'}", pts, [r_cord] * len(pts), mat, segs=6))
+        d = pts[-1] - pts[-2]
+        d /= np.linalg.norm(d)
+        ag = [pts[-1] - d * 0.0015 + d * t for t in (0.0, 0.004, 0.0065, 0.0080)]
+        out.append(C.tube(f"aglet_{'L' if s > 0 else 'R'}", ag, [r_cord * 1.45, r_cord * 1.45, r_cord * 1.3, r_cord * 0.85],
+                          mat, segs=6))                              # blunt, rounded end
     for o in out:
         o["layer"] = 3
     return out
@@ -605,11 +667,14 @@ def hoodie(base):
     sx = WRIST_X - 0.008
     sh = build_top_shell(base, sx, m, ease=0.005, thick=0.0045)
     box_torso(sh, ease=0.004)
+    seat_ease(sh, base.f)
     enforce_offset(sh, base.f)
     cuffs = rib_cuffs(sh, m, sx, out_push=-0.0012, rw=0.0050, rh=0.0125)
-    rib = crew_rib(sh, m, base.f, rw=0.0070, rh=0.0090, out_push=0.0016)
+    rib = crew_rib(sh, m, base.f, rw=0.0070, rh=0.0090, out_push=0.0016, hug=0.0102)
     hem = hem_band(sh, m, lift=0.0145, rw=0.0048, rh=0.0145, out_push=0.0004)
-    objs = [sh] + cuffs + [rib, hem, kangaroo_pocket(sh, m)] + hood(base, m) + drawstrings(base, cream)
+    # hood drape dropped (Q65 r3 fallback, t1p): it fought in 6 iterations (ball / pancake / sawtooth / bead drift);
+    # the hoodie ships with the rib neck + cords; the hood returns later as an up/down variant
+    objs = [sh] + cuffs + [rib, hem, kangaroo_pocket(sh, m)] + drawstrings(base, cream, sh)
     relief = knit_relief(rib, cuffs, sx)
 
     def fleece(P, N):
@@ -618,13 +683,12 @@ def hoodie(base):
     kx = lambda P: np.abs(P[:, 0]) - (0.078 - 0.026 * np.clip((P[:, 1] - 0.33) / 0.072, 0, 1)) + 0.004  # noqa: E731
     relief["kpocket"] = NMP.NM(lambda P, N: fleece(P, N) + NMP.stitch_line(kx(P), P[:, 1], depth=0.0003)
                                + NMP.stitch_line(P[:, 1] - 0.398, P[:, 0], depth=0.0003), 512)
-    relief["hood"] = NMP.NM(lambda P, N: fleece(P, N) + NMP.seam(P[:, 0], depth=0.0006), 512)
+    weigh_long_top(sh, objs, base)
     for o in objs:
-        PL.weight_like_body(o, base)
         C.add_subsurf(o, 0, 1)
         RG.order_modifiers(o)
-    return PL.Part("top", "v2-hoodie", "Hoodie", objs, decimate={"shirt": 0.55, "cuff_": 0.8, "hood": 0.75, "neck_rib": 0.75, "hem_band": 0.75},
-                   cover_keep=neck_keep, normal_maps=NMP.with_clay(relief))
+    return PL.Part("top", "v2-hoodie", "Hoodie", objs, decimate={"shirt": 0.72, "cuff_": 0.8, "hood_rim": 0.85, "hood_bead": 0.78, "hood": 0.9, "neck_rib": 0.65, "hem_band": 0.75},
+                   cover_keep=tee_neck_keep, cover_erode=1, normal_maps=NMP.with_clay(relief))
 
 
 # --------------------------------------------------------------------------------------- button-up ----
@@ -632,18 +696,99 @@ SHIRT_WHITE, TEAL_TRIM = "#f4f1ea", "#4fb3a7"
 SHIRT_POCKET = (0.054, 0.486, 0.040, 0.046)     # clear of the armpit (arm weights)
 
 
-def front_placket(shell, mat, btn_mat, y0=CL.SHIRT_HEM + 0.004, y1=0.596, n=9, buttons=(0.345, 0.405, 0.465, 0.53)):
+def inherit_src_index(o, shell):
+    """Give a plate ON the shell the src_index of its nearest shell vertex: its morph / frame keys are then the
+    shell's own (exact), so it cannot pinch or drift off the shell under frame_female / body morphs (Q65 r2: the
+    placket pinched at the bust; a nearest-BODY key transfer followed a different body vertex than the boxed shell)."""
+    from mathutils.kdtree import KDTree
+    from mathutils import Vector
+    a = shell.data.attributes.get("src_index")
+    if a is None:
+        return
+    si = np.zeros(len(shell.data.vertices), dtype=np.int64)
+    a.data.foreach_get("value", si)
+    S = C.get_verts3(shell)
+    kd = KDTree(len(S))
+    for i, q in enumerate(S):
+        kd.insert(Vector(q), i)
+    kd.balance()
+    idx = [si[kd.find(Vector(q))[1]] for q in C.get_verts3(o)]
+    b = o.data.attributes.get("src_index") or o.data.attributes.new("src_index", "INT", "POINT")
+    b.data.foreach_set("value", np.array(idx, dtype=np.int32))
+
+
+def smooth_grid(V, nu, nv, iters=3):
+    """Laplacian-smooth a (nv x nu) plate grid in place (interior only): no steps / dog-ears from stray rays."""
+    G = V.reshape(nv, nu, 3).copy()
+    for _ in range(iters):
+        H = G.copy()
+        H[1:-1, 1:-1] = 0.5 * G[1:-1, 1:-1] + 0.125 * (G[:-2, 1:-1] + G[2:, 1:-1] + G[1:-1, :-2] + G[1:-1, 2:])
+        H[0, 1:-1] = 0.5 * G[0, 1:-1] + 0.25 * (G[0, :-2] + G[0, 2:])          # edges along themselves
+        H[-1, 1:-1] = 0.5 * G[-1, 1:-1] + 0.25 * (G[-1, :-2] + G[-1, 2:])
+        H[1:-1, 0] = 0.5 * G[1:-1, 0] + 0.25 * (G[:-2, 0] + G[2:, 0])
+        H[1:-1, -1] = 0.5 * G[1:-1, -1] + 0.25 * (G[:-2, -1] + G[2:, -1])
+        G = H
+    return G.reshape(-1, 3)
+
+
+def rolled_collar(base, mat, shell=None, neck_y=0.614, stand_h=0.0085, leaf=(0.008, 0.012), drop=0.024, thick=0.0030, n=20):
+    """Shirt collar = a thin STAND round the neck + the turned-down LEAF as one rolled tube with a flat elliptical
+    cross-section lying on the shirt (round edges by construction, no flat planes / back shelf). leaf = half-depth
+    at the back / at the front points; the points drop `drop` in front."""
+    f = base.f
+    g = CL.shirt_surface(f)
+    bvh = CL.rest_bvh([shell]) if shell is not None else None
+    out = []
+    # stand: open at the front (+-20 deg), hugging the neck just above the neckline
+    sp = []
+    for th in np.radians(np.linspace(20, 340, 16)):
+        d = np.array([math.sin(th), 0, math.cos(th)])
+        o3 = np.array([0, neck_y + stand_h * 0.35, 0.003])
+        sp.append(o3 + d * (C.surface_along(f, o3, d[None])[0] + 0.0060))   # sits ON the neckline (no float)
+    stand = C.tube("collar_stand", sp, [(0.0022, stand_h * 0.55)] * len(sp), mat, segs=5, cap=True)
+    stand["layer"] = 3
+    out.append(stand)
+    # leaf: one tube per side from the front point round to the back centre (they meet at the back)
+    for s in (1, -1):
+        pts, rad, ups = [], [], []
+        for u in np.linspace(0.0, 1.0, n // 2):
+            th = math.radians(14 + u * (180 - 14))
+            d = np.array([s * math.sin(th), 0, math.cos(th)])
+            w = leaf[1] + (leaf[0] - leaf[1]) * u ** 0.7
+            yc = neck_y + stand_h - 0.8 * w - drop * (1 - u) ** 2.0
+            o3 = np.array([0, yc, 0.0])
+            r = C.surface_along(g, o3, d[None])[0] + 0.0030 + thick
+            q = o3 + d * r
+            if bvh is not None:                  # ON the real (boxed, eased) shell: first hit going OUT from the neck axis
+                hit = bvh.ray_cast(C.to_bl(o3), C.to_bl(d), 0.25)      # (nearest-point snapping jumped onto the sleeve)
+                if hit[0] is not None:
+                    qs = C.np_from_bl(np.array([hit[0][:]]))[0]
+                    ns = C.np_from_bl(np.array([hit[1][:]]))[0]
+                    ns = ns if ns @ d > 0 else -ns
+                    q = qs + ns * (0.0020 + thick)
+            up = d * 0.8 + np.array([0, 1.0, 0])                          # steady frame: no flips along the ring
+            pts.append(q)
+            rad.append((w, thick))
+            ups.append(up / np.linalg.norm(up))
+        leaf_o = C.tube(f"collar_{'L' if s > 0 else 'R'}", pts, rad, mat, segs=8, cap=True, ups=ups)
+        leaf_o["layer"] = 3
+        out.append(leaf_o)
+    return out
+
+
+def front_placket(shell, mat, btn_mat, y0=CL.SHIRT_HEM + 0.004, y1=0.596, n=14, buttons=(0.345, 0.405, 0.465, 0.53)):
     """Centre-front button placket strip + round buttons ON the actual (boxed) shell."""
     bvh = CL.rest_bvh([shell])
     ys = np.linspace(y0, y1, n)
-    V = front_grid(bvh, [-0.0105, 0.0, 0.0105], ys, out=0.0010)
-    o = C.mesh_obj("placket", V, grid_faces(3, n), mat)
+    xs = list(np.linspace(-0.0105, 0.0105, 3))
+    V = smooth_grid(front_grid(bvh, xs, ys, out=0.0022), len(xs), n)   # clear of the decimated shell, no steps
+    o = C.mesh_obj("placket", V, grid_faces(len(xs), n), mat)
     C.fix_normals(o, outward_from=(0, 0.45, 0.0))
     CL.solidify(o, 0.0024, 1.0)
     o["layer"] = 3
     out = [o]
     for i, y in enumerate(buttons):
-        c = ray_front(bvh, 0.0, y, out=0.0048)
+        c = ray_front(bvh, 0.0, y, out=0.0060)
         r = (0.0058, 0.0058, 0.0022)
         b = C.blob(f"button_{i}", C.sd_ellipsoid(c, r), c, r, btn_mat, res=2, relax=1)
         b["layer"] = 3
@@ -658,10 +803,14 @@ def button_up(base):
     teal = C.material("detail.015", TEAL_TRIM, 0.7, sheen=0.3)
     sh = build_top_shell(base, CL.SLEEVE_X, m, ease=0.001, neck_y=0.614)
     box_torso(sh)
+    seat_ease(sh, base.f)
     sleeve_ease(sh)
     enforce_offset(sh, base.f)
     cuffs = rolled_cuffs(sh, teal, rw=0.0052, rh=0.0100, out_push=0.0016)
-    collar = CL.collar(base.f, {"detail": m}, reach=0.014, drop=0.030, reach_front=0.006)
+    # the rolled-tube collar (rolled_collar) snapped onto the sleeves / floated at the neck in 3 tries; the flap
+    # collar with a Bezier roll + thickness is the stable base (round-2 look) - kept until a proper remodel
+    collar = CL.collar(base.f, {"detail": m}, reach=0.014, drop=0.030, reach_front=0.006, nu=13, rows=5,
+                       thick=0.0055, back_fall=0.008, rounded=True)
     hem = hem_band(sh, m, lift=0.006, rw=0.0018, rh=0.0060, out_push=0.0003)
     plk = front_placket(sh, teal, m)
     pk = chest_pocket(sh, teal, rect=SHIRT_POCKET)
@@ -675,14 +824,14 @@ def button_up(base):
         return h
     relief = {"shirt": NMP.NM(poplin, 1024), "pocket": pocket_relief(SHIRT_POCKET),
               "placket": NMP.NM(lambda P, N: NMP.stitch_line(np.abs(P[:, 0]) - 0.0085, P[:, 1], depth=0.00025), 256)}
-    PL.weight_like_body(sh, base)
-    for o in objs[1:]:
-        weigh_top_part(o, base, sh)
+    weigh_long_top(sh, objs, base)
+    for o in plk + [pk]:
+        inherit_src_index(o, sh)
     for o in objs:
-        C.add_subsurf(o, 0, 2 if o.name.startswith("button") else 1)
+        C.add_subsurf(o, 0, 1)
         RG.order_modifiers(o)
-    return PL.Part("top", "v2-button-up", "Button-up shirt", objs, decimate={"shirt": 0.66, "cuff_": 0.9, "hem_band": 0.75},
-                   cover_keep=neck_keep, normal_maps=NMP.with_clay(relief))
+    return PL.Part("top", "v2-button-up", "Button-up shirt", objs, decimate={"shirt": 0.82, "cuff_": 0.9, "hem_band": 0.75, "button": 0.5},
+                   cover_keep=tee_neck_keep, cover_erode=1, normal_maps=NMP.with_clay(relief))
 
 
 def tshirt(base):

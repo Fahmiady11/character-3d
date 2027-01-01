@@ -270,7 +270,8 @@ def build_face(f_head, mats):
     # sheet normals face out of the head
     me = om.data
     me.update()
-    if np.dot(np.array(me.polygons[len(me.polygons) // 2].normal), surf(f_head, [[0, MOUTH_Y]])[1][0]) < 0:
+    nb = np.array(me.polygons[len(me.polygons) // 2].normal)           # Blender space -> three (x, z, -y)
+    if np.dot(np.array([nb[0], nb[2], -nb[1]]), surf(f_head, [[0, MOUTH_Y]])[1][0]) < 0:   # rev12: was mixed spaces
         me.flip_normals()
     return out
 

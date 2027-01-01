@@ -3,17 +3,22 @@ import {
   BODY_FRAMES, BODY_TYPES, HEAD_SHAPES, MESH_SLOTS, NONE, SKIN_ROUGHNESS, SLOT_KIND, effectiveMorphWeights, regionRoughness,
   type CharacterConfig, type MeshSlotId, type SlotId, type SocketId,
 } from '../../config/schema';
-import { BONE_NAMES } from '../../rig/bones';
+import { BONE_INDEX, BONE_NAMES } from '../../rig/bones';
+import { EXTRA_BONE_NAMES, HAIR_INDEX_BASE, ensureHairBones, type ExtraBoneName } from '../../rig/hairBones';
 import { getPreset } from '../registry';
 import type { RigInfo } from '../../rig/skeleton';
 import { accessoryMatrix } from '../rigidBind';
 import type { PartContext, SlotParams } from '../types';
-import { boneScale, getDefaultRig, type GripPoint, type PartMeshTemplate, type PartTemplate } from './template';
+import { boneScale, getDefaultRig, keyOf, type GripPoint, type PartMeshTemplate, type PartTemplate } from './template';
 import type { GripSocket } from '../../ik/grip';
 import { faceWeights } from '../../face/blendshapes';
 import { FACE3D_REGIONS } from '../../face/face3d';
 import { EXPRESSIONS } from '../../face/expressions';
 import { blushFalloffTexture } from '../materials';
+import { TIER_DETAIL, type DetailLevel, type QualityTier } from '../budget';
+
+/** Hair morph set to 1 while a glasses part is worn (SPEC Q76b). */
+export const GLASSES_TUCK = 'glasses_tuck';
 
 /** Blush decal opacity at cheek strength 1 (neutral expression = 0.8 × this). */
 export const BLUSH_OPACITY = 0.7;
@@ -171,6 +176,9 @@ const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _acc = new THREE.Vector3();
 
+/** Template skin index → rig bone whose proportion deform applies (hair joints deform with the Head). */
+const deformBone = (i: number): number => (i >= HAIR_INDEX_BASE ? BONE_INDEX.Head : i);
+
 /** In-place linear-blend deformation of a cloned template geometry (positions, normals, morph deltas). */
 function deformGeometry(g: THREE.BufferGeometry, d: Deform, pre: THREE.Matrix4 | null): void {
   const pos = g.getAttribute('position') as THREE.BufferAttribute;
@@ -188,7 +196,7 @@ function deformGeometry(g: THREE.BufferGeometry, d: Deform, pre: THREE.Matrix4 |
       _acc.set(0, 0, 0);
       for (let k = 0; k < 4; k++) {
         const w = sw.getComponent(i, k);
-        if (w) _acc.addScaledVector(_b.copy(_a).applyMatrix4(d.m[si.getComponent(i, k)]!), w);
+        if (w) _acc.addScaledVector(_b.copy(_a).applyMatrix4(d.m[deformBone(si.getComponent(i, k))]!), w);
       }
       _a.copy(_acc);
     }
@@ -200,7 +208,7 @@ function deformGeometry(g: THREE.BufferGeometry, d: Deform, pre: THREE.Matrix4 |
         _acc.set(0, 0, 0);
         for (let k = 0; k < 4; k++) {
           const w = sw.getComponent(i, k);
-          if (w) _acc.addScaledVector(_b.copy(_a).applyMatrix3(d.nrm[si.getComponent(i, k)]!), w);
+          if (w) _acc.addScaledVector(_b.copy(_a).applyMatrix3(d.nrm[deformBone(si.getComponent(i, k))]!), w);
         }
         _a.copy(_acc);
       }
@@ -215,7 +223,7 @@ function deformGeometry(g: THREE.BufferGeometry, d: Deform, pre: THREE.Matrix4 |
           _acc.set(0, 0, 0);
           for (let k = 0; k < 4; k++) {
             const w = sw.getComponent(i, k);
-            if (w) _acc.addScaledVector(_b.copy(_a).applyMatrix3(mats[si.getComponent(i, k)]!), w);
+            if (w) _acc.addScaledVector(_b.copy(_a).applyMatrix3(mats[deformBone(si.getComponent(i, k))]!), w);
           }
           _a.copy(_acc);
         }
@@ -303,6 +311,10 @@ export function buildFromTemplate(ctx: PartContext, slot: SlotId, params: SlotPa
   }
   // face expression weights (ARKit keys) ride along with the body/head morphs (Q67)
   const influences = { ...morphInfluences(ctx.config), ...faceWeights(ctx.config.face) } as Record<string, number>;
+  // SPEC Q76b: hair tucks behind the temples while glasses are worn (every tier / variant; no-op without the key).
+  influences[GLASSES_TUCK] = slot === 'hair' && ctx.config.glasses.preset !== NONE ? 1 : 0;
+  // Q74: hair joints are appended to the character skeleton (placed like the geometry: placement + Head deform)
+  const hairIndex = tpl.hairBones?.size ? placeHairBones(tpl.hairBones, rig, d, pre) : null;
   const face3d = tpl.meshes.some((m) => (FACE3D_REGIONS as readonly string[]).includes(m.region));
   const out: THREE.SkinnedMesh[] = [];
   for (const m of templateMeshes(tpl, ctx)) {
@@ -322,6 +334,7 @@ export function buildFromTemplate(ctx: PartContext, slot: SlotId, params: SlotPa
     cullCovered(g, opts.cover ?? 0, opts.coverIds ?? null);
     if (g.index && g.index.count === 0) continue;
     deformGeometry(g, d, pre);
+    if (hairIndex) remapHairJoints(g, hairIndex);
     const mesh = new THREE.SkinnedMesh(g, material);
     mesh.name = m.name;
     mesh.userData.region = m.region; // colour region (view modes hide the 2D face decal)
@@ -333,6 +346,34 @@ export function buildFromTemplate(ctx: PartContext, slot: SlotId, params: SlotPa
   }
   if (tpl.grips?.length && out[0] && 'socket' in params) out[0].userData.cbGrips = placeGrips(tpl.grips, params.socket, rig, d, pre);
   return out;
+}
+
+/** Append the template's hair bones to the rig (idempotent) at their placed rest; skeleton index per joint. */
+function placeHairBones(rest: ReadonlyMap<ExtraBoneName, THREE.Vector3>, rig: RigInfo, d: Deform, pre: THREE.Matrix4 | null): Partial<Record<ExtraBoneName, number>> {
+  const placed = new Map<ExtraBoneName, THREE.Vector3>();
+  for (const [name, p0] of rest) {
+    const p = p0.clone();
+    if (pre) p.applyMatrix4(pre);
+    if (!d.identity) p.applyMatrix4(d.m[BONE_INDEX.Head]!);
+    placed.set(name, p);
+  }
+  return ensureHairBones(rig, placed);
+}
+
+/** Template hair joint indices (HAIR_INDEX_BASE + k) → the skeleton indices the build appended them at. */
+function remapHairJoints(g: THREE.BufferGeometry, index: Partial<Record<ExtraBoneName, number>>): void {
+  const si = g.getAttribute('skinIndex') as THREE.BufferAttribute;
+  for (let i = 0; i < si.count; i++) {
+    for (let k = 0; k < 4; k++) {
+      const j = si.getComponent(i, k);
+      if (j < HAIR_INDEX_BASE) continue;
+      const name = EXTRA_BONE_NAMES[j - HAIR_INDEX_BASE];
+      const to = name ? index[name] : undefined;
+      if (to === undefined) throw new Error(`hair joint index ${j} has no bone`);
+      si.setComponent(i, k, to);
+    }
+  }
+  si.needsUpdate = true;
 }
 
 /**
@@ -356,25 +397,55 @@ export function hasLod1(tpl: PartTemplate): boolean {
   return tpl.meshes.some((m) => m.lod === 1);
 }
 
+/** True when the template ships HI copies (`cb_lod = 'hi'`, SPEC Q77). */
+export function hasHi(tpl: PartTemplate): boolean {
+  return tpl.meshes.some((m) => m.lod === 'hi');
+}
+
+/** True when the template ships the copy a tier asks for (STD always). */
+export function hasTier(tpl: PartTemplate, tier: QualityTier): boolean {
+  return tier === 'hi' ? hasHi(tpl) : tier === 'lite' ? hasLod1(tpl) : true;
+}
+
+/** Tier a template builds at for a detail level (falls back to STD when the copy is missing). */
+export function builtTier(tpl: PartTemplate, detail: DetailLevel | undefined): QualityTier {
+  if (detail === 'hi' && hasHi(tpl)) return 'hi';
+  if (detail === 'lod1' && hasLod1(tpl)) return 'lite';
+  return 'std';
+}
+
 /**
- * Template meshes used for this build: hat variant by `config.hat`, and the `lod1` copies instead of the
- * full ones when `ctx.detail === 'lod1'` and the part has them (otherwise full detail: never dropped).
+ * Template meshes used for this build: hat variant by `config.hat`, then the tier:
+ * - `detail: 'lod1'` and the part has lod1 copies → the lod1 copies only (as before);
+ * - `detail: 'hi'` and the part has HI copies → the HI copies + every STD mesh whose key has no HI copy
+ *   (e.g. eyes kept STD when only the skin was subdivided);
+ * - otherwise STD (never dropped).
  */
 export function templateMeshes(tpl: PartTemplate, ctx: Pick<PartContext, 'config' | 'detail'>): PartTemplate['meshes'] {
   const hatOn = ctx.config.hat.preset !== NONE;
-  const lod = ctx.detail === 'lod1' && hasLod1(tpl) ? 1 : undefined;
-  return tpl.meshes.filter((m) => {
-    if (m.variant === 'hat' && !hatOn) return false; // under-hat hair only with a hat on
-    if (m.variant === 'nohat' && hatOn) return false;
-    return m.lod === lod;
-  });
+  const vis = tpl.meshes.filter((m) => !(m.variant === 'hat' && !hatOn) && !(m.variant === 'nohat' && hatOn));
+  const tier = builtTier(tpl, ctx.detail);
+  if (tier === 'lite') return vis.filter((m) => m.lod === 1);
+  if (tier === 'hi') {
+    const hiKeys = new Set(tpl.meshes.filter((m) => m.lod === 'hi').map(keyOf));
+    return vis.filter((m) => m.lod === 'hi' || (m.lod === undefined && !hiKeys.has(keyOf(m))));
+  }
+  return vis.filter((m) => m.lod === undefined);
+}
+
+/**
+ * Triangles of `tpl` built at `tier` for this config (before body culling; hat variant and HI→STD per-mesh
+ * fallback applied), or null when the part ships no copy of that tier (STD always has a count).
+ */
+export function tierTriangles(tpl: PartTemplate, ctx: Pick<PartContext, 'config'>, tier: QualityTier): number | null {
+  if (!hasTier(tpl, tier)) return null;
+  return templateMeshes(tpl, { config: ctx.config, detail: TIER_DETAIL[tier] })
+    .reduce((n, m) => n + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute('position').count) / 3, 0);
 }
 
 /** Triangles of the lighter (`lod1`) build of `tpl` for this config (before body culling), or null. */
 export function lod1Triangles(tpl: PartTemplate, ctx: Pick<PartContext, 'config'>): number | null {
-  if (!hasLod1(tpl)) return null;
-  return templateMeshes(tpl, { config: ctx.config, detail: 'lod1' })
-    .reduce((n, m) => n + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute('position').count) / 3, 0);
+  return tierTriangles(tpl, ctx, 'lite');
 }
 
 export { IDENTITY_PLACEMENT };

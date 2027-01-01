@@ -8,6 +8,9 @@ import { BLINK_PERIOD, faceWeights } from '../face/blendshapes';
 import { blinkTracks, faceMorphMeshes, isFace3D } from '../face/face3d';
 import { EXPRESSION_NAMES } from '../face/expressions';
 import { buildCustomPoseClip, hasCustomPose } from '../ik/pose';
+import { bakeHairClip } from '../anim/spring';
+import { getAnim, type AnimId } from '../anim';
+import type { HairBoneSpec } from '../rig/hairBones';
 
 export interface ExportClipOptions {
   /** Sole info of the exported build (groundInfo): feet planted + baked into every body clip (Q68a). */
@@ -16,6 +19,11 @@ export interface ExportClipOptions {
   grips?: readonly GripTarget[];
   /** Built meshes: with a 3D face (Q67) a looping `face_blink` morph clip is added (play it over any clip). */
   meshes?: readonly THREE.Object3D[];
+  /**
+   * Hair bones of the exported build (`hairSpecOf(built.rig)`, Q74): the simulated spring motion is baked into every
+   * body clip + the pose clips (settled). Empty/absent = no hair bones.
+   */
+  hair?: readonly HairBoneSpec[];
 }
 
 /**
@@ -30,8 +38,13 @@ export function exportClips(
   const anims = selected ? animClips.filter((c) => selected.has(c.name)) : animClips;
   const pose = buildPoseClip(config.pose.preset, config.proportions, poseFitOf(config.body));
   // Q68a: with the character's sole info, feet are planted (hip offset + leg IK + flat ankles) and baked in
-  const plant = (c: THREE.AnimationClip) => (ground ? bakeGroundedClip(c, config.proportions, ground) : c);
-  const custom = hasCustomPose(config) ? [buildCustomPoseClip(config, ground, opts.grips)] : [];
+  // Q74: then the hair spring runs on the planted motion and is baked as hair-bone tracks
+  const hair = opts.hair ?? [];
+  const withHair = (c: THREE.AnimationClip) => (hair.length
+    ? bakeHairClip(c, config.proportions, hair, { loop: getAnim(c.name as AnimId)?.loop ?? true })
+    : c);
+  const plant = (c: THREE.AnimationClip) => withHair(ground ? bakeGroundedClip(c, config.proportions, ground) : c);
+  const custom = hasCustomPose(config) ? [withHair(buildCustomPoseClip(config, ground, opts.grips))] : [];
   const face = opts.meshes && isFace3D(opts.meshes)
     ? [new THREE.AnimationClip('face_blink', -1, blinkTracks(faceMorphMeshes(opts.meshes), faceWeights(config.face), BLINK_PERIOD))]
     : [];

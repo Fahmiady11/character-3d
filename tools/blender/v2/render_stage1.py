@@ -108,6 +108,18 @@ def main():
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     RD.setup(int(PL.arg("--samples", "32")))
+    if "--keyleft" in sys.argv:        # ref-like key light from the upper LEFT, harder -> sculpt grooves read
+        k = bpy.data.objects.get("key")
+        if k is not None:
+            k.location = (-1.6, -2.0, 2.8)
+            k.data.energy *= 1.5
+            k.data.size = 1.2
+            import mathutils
+            d = mathutils.Vector((0, 0, 0.75)) - k.location
+            k.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+        f = bpy.data.objects.get("fill")
+        if f is not None:
+            f.data.energy *= 0.6
     objs, entries = {}, {}
     for k in keys:
         objs[k], entries[k] = RG.import_part(root, k)
@@ -152,7 +164,8 @@ def main():
             nt.links.new(gr.outputs["Fac"], mm.inputs[0])
             nt.links.new(mm.outputs["Value"], bsd.inputs["Alpha"])
             mt["_radial"] = 1
-        if bool(o.get("cb_lod")) != ("--lod" in a):     # cb_lod copies replace the full meshes only with --lod
+        has_lod = any(q.get("cb_lod") for q in meshes if q.get("cb_key") == o.get("cb_key"))
+        if has_lod and bool(o.get("cb_lod")) != ("--lod" in a):   # cb_lod copies replace the full meshes only with --lod
             o.hide_render = True
         if o.name.startswith("face") or (o.get("cb_variant") == "hat" and not has_hat) or \
                 (o.get("cb_variant") == "nohat" and has_hat):
