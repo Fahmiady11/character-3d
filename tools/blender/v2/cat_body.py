@@ -40,6 +40,35 @@ def build_body(base):
     return body, plate
 
 
+def conform_keys(o, base, N, lift):
+    """Re-project each body-morph key of a skin decal onto the morphed skin SURFACE (+lift, along the morphed
+    surface normal); only moves a vertex if it is behind/too close to the skin (never pulls it inwards)."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    ks = o.data.shape_keys
+    if not ks:
+        return
+    F = [list(p.vertices) for p in base.body_x.data.polygons]
+    nb = len(base.Pb)
+    for kb in ks.key_blocks[1:]:
+        if kb.name not in base.deltas:
+            continue
+        Pm = base.Pb + base.deltas[kb.name]
+        Vb = [tuple(C.np_to_bl(p[None])[0]) for p in Pm[:nb]]
+        bvh = BVHTree.FromPolygons(Vb, [f for f in F if max(f) < nb])
+        co = np.zeros(len(kb.data) * 3)
+        kb.data.foreach_get("co", co)
+        Q = co.reshape(-1, 3)
+        for i, q in enumerate(Q):
+            loc, nrm, _, dist = bvh.find_nearest(Vector(q), 0.03)
+            if loc is None:
+                continue
+            d = (Vector(q) - loc).dot(nrm)
+            if d < lift:
+                Q[i] = np.array(loc + nrm * lift)
+        kb.data.foreach_set("co", Q.ravel())
+
+
 def face3d_objs(base, body):
     """Q67: bead eyes, pill brows, mouth sheet + tongue (rigid on Head) with the body's keys transferred
     (head shapes / frames / types) + the ARKit keys; the body mesh gets jawOpen / cheekPuff / cheekSquint."""
@@ -71,6 +100,8 @@ def face3d_objs(base, body):
     for o, keys in F3.build_face(f_head, mats):
         RG.rigid(o, "Head", base.arm)
         X.transfer_keys(o, base.Pb, base.deltas, base.kd)
+        if o.name == "mouth":                     # rev12: mouth sheet conforms to every morphed head (head_square lag)
+            conform_keys(o, base, N, F3.MOUTH_LIFT)
         for n in F3.ARKIT:
             if n in keys:
                 X.add_key(o, n, keys[n])

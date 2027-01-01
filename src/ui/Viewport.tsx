@@ -22,6 +22,10 @@ import { applyFaceWeights, blinkWeight, faceMorphMeshes, faceWeights, isFace3D }
 import { BONE_INDEX } from '../rig/bones';
 import { applyViewMode } from './viewModes';
 import { focusTarget } from './lighting/focus';
+import { HairSpring } from '../anim/spring';
+import { isFaceShapeKey } from '../face/blendshapes';
+import { previewWeights } from '../face/rigControls';
+import { FaceControls, RigOverlay } from './RigView';
 
 /**
  * Face material that is rebuilt (and the old one disposed) whenever the face config changes.
@@ -74,7 +78,19 @@ function Character({ built }: { built: BuiltCharacter }) {
   // Q67: 3D face (feature-detected: ARKit morphs / eye-brow-mouth meshes); the atlas path stays otherwise
   const faceCfg = useEditor((s) => s.config.face);
   const faceMeshes = useMemo(() => (isFace3D(built.meshes) ? faceMorphMeshes(built.meshes) : []), [built]);
-  const faceBase = useMemo(() => faceWeights(faceCfg), [faceCfg]);
+  // Rig view (Q78): preview-only slider / control-box overrides replace the config weights for their keys.
+  const rigMode = usePreview((s) => s.view.mode === 'rig');
+  const rigWeights = usePreview((s) => s.rigWeights);
+  const faceBase = useMemo(() => (rigMode ? previewWeights(faceWeights(faceCfg), rigWeights) : faceWeights(faceCfg)), [faceCfg, rigMode, rigWeights]);
+  useEffect(() => {
+    const names = new Set<string>();
+    for (const m of faceMeshes) for (const k of Object.keys(m.morphTargetDictionary ?? {})) if (isFaceShapeKey(k)) names.add(k);
+    previewStore.getState().setRigShapes([...names].sort());
+  }, [faceMeshes]);
+  // Q74: hair secondary motion (null without hair bones); reset whenever it is switched back on
+  const hairOn = usePreview((s) => s.view.hairPhysics);
+  const spring = useMemo(() => HairSpring.create(built.rig), [built]);
+  useEffect(() => spring?.reset(), [spring, hairOn]);
   const clockRef = useRef(0);
   // Keep the playhead across rebuilds (e.g. while dragging a slider). Clips are sampled directly (no mixer):
   // the per-frame IK rewrites leg bones, and AnimationMixer skips re-writing values that didn't change.
@@ -107,6 +123,8 @@ function Character({ built }: { built: BuiltCharacter }) {
     for (const id of EFFECTOR_IDS) ikBases[id].copy(base[id]);
     // Finger gestures layer over whatever the clip/pose did (clips never key finger bones).
     applyHands(built.skeleton, hands);
+    // hair spring last: it reads the final Head motion and writes hair bones only (poseFrame reset them to rest)
+    if (spring && hairOn) spring.step(dt);
     // 3D face: expression weights + the idle blink (Q67)
     if (faceMeshes.length) {
       clockRef.current += dt;
@@ -220,10 +238,12 @@ function Scene() {
   const materials = useMaterialFactory(mode, face);
   // Rebuild when GLB parts finish loading (presets render procedural fallbacks until then).
   const glbVersion = useSyncExternalStore(onGlbPartsLoaded, glbPartsVersion);
+  // Quality tier (Q77): HI by default (per-part STD fallback, HI_BUDGET drop to STD); thumbnails stay STD.
+  const quality = usePreview((s) => s.view.quality);
   const built = useMemo(
-    () => buildCharacter(config as CharacterConfig, { materials, onMissingPreset: () => {} }),
+    () => buildCharacter(config as CharacterConfig, { materials, onMissingPreset: () => {}, quality }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [config, materials, glbVersion],
+    [config, materials, glbVersion, quality],
   );
   // Once a build is on screen, drop cached materials it doesn't use (old colours etc.).
   useEffect(() => {
@@ -242,7 +262,9 @@ function Scene() {
     <>
       <Character built={built} />
       {gizmoSlot && <AccessoryGizmo key={gizmoSlot} built={built} slot={gizmoSlot} />}
-      <PoseHandles />
+      {viewMode === 'rig' && <RigOverlay built={built} />}
+      {viewMode === 'rig' && <FaceControls built={built} />}
+      <PoseHandles rigView={viewMode === 'rig'} />
     </>
   );
 }

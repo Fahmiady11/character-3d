@@ -18,6 +18,7 @@ import clothes as CL  # noqa: E402
 import common as C  # noqa: E402
 import normalmaps as NMP  # noqa: E402
 import pipeline as PL  # noqa: E402
+import export_parts as X  # noqa: E402
 import rig as RG  # noqa: E402
 
 LEG_X, LEG_Z = 0.068, 0.004          # leg axis (body.side_parts)
@@ -318,7 +319,19 @@ def trouser_shell(base, mat=None):
     slim_legs(pants)
     CL.trouser_hem(pants)
     enforce_pants_offset(pants, base.f)
+    crotch_ease(pants, base.f)
     return pants
+
+
+def crotch_ease(pa, f, ease=0.004):
+    """Extra room in the crotch / under the seat: seated, the inner-thigh + crotch skin folds out through a
+    body-tight crotch (white specks on the lap, Q65 r11 sit sheet). Smooth bump, only pushes out."""
+    P = C.get_verts3(pa)
+    w = CL.smoothstep(0.07, 0.035, np.abs(P[:, 0])) * CL.smoothstep(0.16, 0.185, P[:, 1]) * \
+        CL.smoothstep(0.25, 0.22, P[:, 1])
+    m = w > 1e-4
+    P[m] += C.normals(f, P[m]) * (ease * w[m])[:, None]
+    C.set_verts3(pa, P)
 
 
 def rolled_leg_cuffs(pants, mat, n=40, segs=8):
@@ -389,7 +402,8 @@ def chino_hardware(pa, bvh, mat, button_mat):
 
 def finalize(objs, base, small=()):
     for o in objs:
-        PL.weight_like_body(o, base)
+        if not o.get("cb_keep_weights"):           # (weights set before a topology edit stay as interpolated)
+            PL.weight_like_body(o, base)
         hem_to_shin(o)
         C.add_subsurf(o, 0, 2 if o.name.startswith(small) else 1)
         RG.order_modifiers(o)
@@ -471,10 +485,103 @@ def baggy_long_shell(base, mat, knee_r=0.066, hem_r=0.0605):
     return pa
 
 
+def jogger_shell(base, mat, thigh_r=0.074, knee_r=0.068, cuff_y=0.108):
+    """Joggers (Q65 r1 review): slightly baggy thigh, the leg TAPERS down to a snug ankle (no Q61 flare - the rib
+    cuff sits above the shoe collar, so trousers' hem-over-shoe rule does not apply)."""
+    mats = dict(base.mats)
+    mats["pants"] = mat
+    pa = CL.build_pants(base.body, base.f, base.labels, mats)
+    snap_top(pa)
+    # the body-derived rows near the ankle are ~15-20 mm apart: too coarse for the gather + 10 mm folds, so the lower
+    # legs get two extra row cuts. Weights and morph deltas are set BEFORE the cuts and interpolated along the cut
+    # edges by the subdivision (t1p: no nearest-surface transfer - it drifted)
+    import bmesh
+    PL.weight_like_body(pa, base)
+    pa["cb_keep_weights"] = 1
+    si = X.src_index_of(pa, len(base.Pb))
+    if si is not None:
+        for n, D in base.deltas.items():
+            a = pa.data.attributes.new("cbd_" + n, "FLOAT_VECTOR", "POINT")
+            a.data.foreach_set("vector", np.asarray(D[si], dtype=np.float32).ravel())
+    for _ in range(2):
+        bm = bmesh.new()
+        bm.from_mesh(pa.data)
+        Pv = {v: C.np_from_bl(np.array([v.co[:]]))[0] for v in bm.verts}
+
+        def vertical(e):                          # ROW cuts only: split the up-down edges (columns stay as they are)
+            a, b = (Pv[v] for v in e.verts)
+            return abs(a[1] - b[1]) > 0.8 * np.hypot(a[0] - b[0], a[2] - b[2])
+        edges = [e for e in bm.edges if all(Pv[v][1] < 0.15 for v in e.verts) and vertical(e)]
+        bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
+        bm.to_mesh(pa.data)
+        bm.free()
+    a = pa.data.attributes.get("src_index")
+    if a is not None:
+        pa.data.attributes.remove(a)
+    P = C.get_verts3(pa)
+    s, th, r = CL.leg_polar(P)
+    leg = P[:, 1] < 0.29
+    # target radius: baggy thigh/knee tapering to the ankle; the ankle keeps the body's own shape (+ gap)
+    top = cuff_y + 0.0075                                          # cuff top (15 mm flat band centred on cuff_y)
+    tgt = np.interp(P[:, 1], [cuff_y, top, top + 0.018, 0.17, 0.23, 0.29],
+                    [0.047, 0.047, 0.072, knee_r, thigh_r, thigh_r])  # the leg GATHERS into a ~65% cuff (Q65 r3)
+    # 3 deeper bunching folds just above the cuff (5 mm)
+    tgt += 0.0050 * np.sin(2 * np.pi * (P[:, 1] - top) / 0.0105) * CL.smoothstep(top + 0.040, top + 0.006, P[:, 1]) \
+        * (P[:, 1] > top)
+    w = CL.smoothstep(0.29, 0.25, P[:, 1]) * leg
+    newr = r + (tgt - r) * w            # may SHRINK (the taper); enforce_pants_offset restores the skin clearance
+    inner = CL.smoothstep(0.3, 0.9, -np.sin(th))                 # never towards the other leg past its own room
+    newr = np.where(inner > 0, np.minimum(newr, np.maximum(r, LEG_X - 0.006)), newr)
+    k = newr / np.maximum(r, 1e-9)
+    P[:, 0] = s * LEG_X + (P[:, 0] - s * LEG_X) * k
+    P[:, 2] = LEG_Z + (P[:, 2] - LEG_Z) * k
+    C.set_verts3(pa, P)
+    enforce_pants_offset(pa, base.f)
+    return pa
+
+
+def ankle_rib_cuffs(pants, mat, f, cuff_y=0.108, rw=0.0026, rh=0.0080, gap=0.0040, n=32, segs=8, box=0.3):
+    """Elastic rib ankle cuffs (joggers): a LEVEL snug band round the ankle at cuff_y (above the shoe collar), the
+    leg ends inside it; no roll."""
+    import math as _m
+    out = []
+    for sd in (1, -1):
+        V, F = [], []
+        for i in range(n):
+            a = 2 * _m.pi * i / n
+            d = np.array([_m.sin(a), 0.0, _m.cos(a)])
+            o3 = np.array([sd * LEG_X, cuff_y, LEG_Z])
+            r0 = C.surface_along(f, o3, d[None])[0]
+            if r0 > 0.06:                  # inner ray missed the ankle and reached the OTHER leg: mirror the outer
+                dm = np.array([-d[0], 0.0, d[2]])                             # side (else the ring crossed the
+                r0 = C.surface_along(f, o3, dm[None])[0]                      # midline -> other-leg weights, a bar)
+            r = r0 + gap + rw
+            base_p = o3 + d * r
+            for k in range(segs):
+                t = 2 * _m.pi * k / segs
+                ct, st = _m.cos(t), _m.sin(t)
+                ct, st = _m.copysign(abs(ct) ** box, ct), _m.copysign(abs(st) ** box, st)   # FLAT cylinder band
+                V.append(base_p + d * rw * ct + np.array([0, rh * st, 0]))
+        for i in range(n):
+            for k in range(segs):
+                a0, b0 = i * segs + k, i * segs + (k + 1) % segs
+                F.append([a0, b0, ((i + 1) % n) * segs + (k + 1) % segs, ((i + 1) % n) * segs + k])
+        o = C.mesh_obj(f"pcuff_{'L' if sd > 0 else 'R'}", np.array(V), F, mat)
+        C.fix_normals(o)
+        o["layer"] = 1
+        o["segs"] = segs
+        out.append(o)
+    CL.drop_faces(pants, lambda P: (P[:, 1] < 0.2) & (P[:, 1] < cuff_y - 0.003))   # leg runs INTO the band (no gap)
+    return out
+
+
 def rib_leg_cuffs(pants, mat):
     """Knit rib ankle cuffs gathering the leg (joggers / cargo): flush with the Q61 hem, the leg ends inside."""
-    cuffs = CL.leg_cuffs(pants, mat, rw=0.0058, rh=0.0130, out_push=0.0004, lift=0.0110, name="pcuff")
-    CL.drop_faces(pants, lambda P: (P[:, 1] < 0.2) & (P[:, 1] < CL.hem_y(CL.leg_polar(P)[1]) + 0.008))
+    # lift 13.5 mm (t1p): 11 mm let the rib's lowest row into the collar seated, 16 mm let the collar show above it
+    cuffs = CL.leg_cuffs(pants, mat, rw=0.0058, rh=0.0130, out_push=0.0004, lift=0.0135, name="pcuff", segs=8)
+    # any-vert: the leg ends INSIDE the rib (its last row sat in the shoe collar when the foot flexes - Q61 pairs)
+    CL.drop_faces(pants, lambda P: (P[:, 1] < 0.2) & (P[:, 1] < CL.hem_y(CL.leg_polar(P)[1]) + 0.0115),
+                  any_vert=True)
     return cuffs
 
 
@@ -538,7 +645,7 @@ def CLgrid(nu, nv):
             for i in range(nu - 1)]
 
 
-def cotton_relief(style, extra_lines=None, rib_parts=()):
+def cotton_relief(style, extra_lines=None, rib_parts=(), rib_amp=0.0004, rib_pitch=0.0034):
     """Generic woven / fleece relief for the non-denim bottoms + side seams; rib cuffs/waist get knit rib."""
     def body(P, N):
         ax = np.abs(P[:, 0])
@@ -558,7 +665,7 @@ def cotton_relief(style, extra_lines=None, rib_parts=()):
         s = np.where(P[:, 0] >= 0, 1.0, -1.0)
         a = np.where(P[:, 1] > 0.3, np.arctan2(P[:, 0], P[:, 2]) * 0.12,
                      np.arctan2(P[:, 2] - LEG_Z, np.abs(P[:, 0]) - LEG_X) * 0.06 * s)
-        return NMP.knit_rib(a, amp=0.0004, pitch=0.0034)
+        return NMP.knit_rib(a, amp=rib_amp, pitch=rib_pitch)
     out = {"pants": NMP.NM(body, 1024)}
     for p in rib_parts:
         out[p] = NMP.NM(rib, 512)
@@ -601,13 +708,23 @@ def sweatshorts(base):
     turned hem, side seam pockets."""
     m = C.material("main.021", "#ece0c6", 0.9, sheen=0.4)
     cord = C.material("detail.021", "#f6f1e6", 0.7)
-    pa = shorts_shell(base, m, hem=0.200, r_hem=0.071)
+    rib = C.material("accent.021", "#dccfb2", 0.9, sheen=0.35)      # hem bands = own colour region
+    pa = shorts_shell(base, m, hem=0.196, r_hem=0.080)             # softer, baggier leg than the twill shorts
+    # slightly curved hem: higher at the outer side (sweatshorts cut)
+    P = C.get_verts3(pa)
+    sd, th, _r = CL.leg_polar(P)
+    low = CL.smoothstep(0.196 + 0.03, 0.196, P[:, 1]) * (P[:, 1] < 0.26)
+    P[:, 1] += 0.008 * np.maximum(np.sin(th), 0) ** 2 * low
+    C.set_verts3(pa, P)
     waist = elastic_waist(pa, m, cord)
-    hems = CL.leg_cuffs(pa, m, rw=0.0034, rh=0.0090, out_push=0.0012, lift=0.0080, y_max=0.26)
-    CL.drop_faces(pa, lambda P: (P[:, 1] < 0.200 + 0.0060) & (P[:, 1] < 0.26))
+    # flat knit RIB hem band (not a rolled cuff): superellipse section, flush with the leg; a small side VENT notch
+    hems = CL.leg_cuffs(pa, rib, rw=0.0020, rh=0.0120, out_push=0.0004, lift=0.0070, y_max=0.27, name="pcuff",
+                        segs=8, box=0.3, gap_at=(np.pi / 2, 0.10))
+    # all-vert drop on the clean hem ring (any-vert left a ragged crotch edge above the band)
+    CL.drop_faces(pa, lambda P: (P[:, 1] < 0.196 + 0.0040) & (P[:, 1] < 0.26))
     objs = [pa] + waist + hems
     finalize(objs, base, ("cord",))
-    relief = cotton_relief("fleece", slant_pockets, rib_parts=("waistband",))
+    relief = cotton_relief("fleece", slant_pockets, rib_parts=("waistband", "pcuff"), rib_amp=0.0007)
     return PL.Part("bottom", "v2-sweatshorts", "Sweatshorts", objs, decimate={"pants": 0.5},
                    normal_maps=NMP.with_clay(relief))
 
@@ -617,12 +734,13 @@ def joggers(base):
     hem, elastic waist + white drawstring, side seam pockets."""
     m = C.material("main.022", "#a9abad", 0.9, sheen=0.4)
     cord = C.material("detail.022", "#f4f2ee", 0.7)
-    pa = baggy_long_shell(base, m, knee_r=0.072)
+    rib = C.material("accent.022", "#8f9194", 0.9, sheen=0.35)      # cuffs = own colour region (second colour)
+    pa = jogger_shell(base, m)
     waist = elastic_waist(pa, m, cord)
-    cuffs = rib_leg_cuffs(pa, m)
+    cuffs = ankle_rib_cuffs(pa, rib, base.f)
     objs = [pa] + waist + cuffs
     finalize(objs, base, ("cord",))
-    relief = cotton_relief("fleece", slant_pockets, rib_parts=("waistband", "pcuff"))
+    relief = cotton_relief("fleece", slant_pockets, rib_parts=("waistband", "pcuff"), rib_amp=0.0008)
     return PL.Part("bottom", "v2-joggers", "Joggers", objs, decimate={"pants": 0.44, "pcuff": 0.6},
                    normal_maps=NMP.with_clay(relief))
 

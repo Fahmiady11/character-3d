@@ -3,7 +3,9 @@ import { MESH_SLOTS, NONE, type CharacterConfig, type MeshSlotId } from '../conf
 import { buildSkeleton, type RigInfo } from '../rig/skeleton';
 import { MaterialFactory, type MaterialMode } from '../parts/materials';
 import { getPreset } from '../parts';
-import { TRIANGLE_BUDGET, fitTriangleBudget, type BudgetReport, type SlotCost } from '../parts/budget';
+import {
+  HI_BUDGET, TIER_DETAIL, TRIANGLE_BUDGET, fitTriangleBudget, type BudgetReport, type DetailLevel, type QualityTier, type SlotCost,
+} from '../parts/budget';
 import type { PartContext } from '../parts/types';
 import { buildClips } from '../anim';
 import { poseFitOf } from '../pose';
@@ -16,8 +18,14 @@ export interface BuildOptions {
   /** Called for selections whose preset id is not registered. Default: console.warn. */
   onMissingPreset?: (slot: MeshSlotId, id: string) => void;
   /**
-   * Triangle budget (default TRIANGLE_BUDGET = 26.5k). Over it, parts switch to their lighter `lod1` variant
-   * (never dropped; see src/parts/budget.ts). `null` = ignore the budget (full detail everywhere).
+   * Quality tier (SPEC Q77, default 'std'): every part is built at its HI / STD / LITE copy (STD when it lacks that
+   * copy). Thumbnails and tests use the default; the viewport defaults to 'hi'.
+   */
+  quality?: QualityTier;
+  /**
+   * Triangle budget (default TRIANGLE_BUDGET = 26.5k; HI_BUDGET = 120k for quality 'hi'). Over it, parts step down
+   * one tier (STD → LITE, or HI → STD for quality 'hi'), least visible first, body never (never dropped; see
+   * src/parts/budget.ts). `null` = ignore the budget (the tier's detail everywhere).
    */
   triangleBudget?: number | null;
 }
@@ -28,7 +36,10 @@ export interface BuiltCharacter {
   clips: THREE.AnimationClip[];
   rig: RigInfo;
   meshes: THREE.SkinnedMesh[];
-  /** Triangle budget outcome: total, slots shown at `lod1`, still over the limit + what lacks a lighter variant. */
+  /**
+   * Triangle budget outcome: total, slots stepped down one tier (`lod1`), still over the limit + what lacks a lighter
+   * variant; `tier` / `slotTier` = requested tier and the tier each slot was built at.
+   */
   budget: BudgetReport;
 }
 
@@ -46,41 +57,60 @@ export function buildCharacter(config: CharacterConfig, opts: BuildOptions = {})
 
   const meshes: THREE.SkinnedMesh[] = [];
   const bySlot = new Map<MeshSlotId, THREE.SkinnedMesh[]>();
-  const buildSlot = (slot: MeshSlotId, c: PartContext) => {
+  const slotTier: Partial<Record<MeshSlotId, QualityTier>> = {};
+  const quality = opts.quality ?? 'std';
+  const tierDetail = TIER_DETAIL[quality];
+  const buildSlot = (slot: MeshSlotId, detail: DetailLevel, rebuild = false) => {
     const sel = config[slot];
     if (sel.preset === NONE) return;
     const preset = getPreset(slot, sel.preset);
     if (!preset) {
-      if (!c.detail) onMissing(slot, sel.preset);
+      if (!rebuild) onMissing(slot, sel.preset);
       return;
     }
+    const c: PartContext = detail === 'full' ? ctx : { ...ctx, detail };
     const built = preset.build(c, sel);
     for (const mesh of built) {
       mesh.userData.slot = slot;
       mesh.userData.preset = preset.id;
-      if (c.detail === 'lod1') mesh.userData.detail = 'lod1';
+      if (detail !== 'full') mesh.userData.detail = detail;
     }
     bySlot.set(slot, built);
+    slotTier[slot] = preset.tierOf?.(c, sel)
+      ?? (detail === 'lod1' && preset.lighterTriangles?.(ctx, sel) != null ? 'lite' : 'std');
   };
-  for (const slot of MESH_SLOTS) buildSlot(slot, ctx);
+  for (const slot of MESH_SLOTS) buildSlot(slot, tierDetail);
 
-  // Triangle budget: measure the full build, downgrade parts to their lighter variant if needed (never drop).
+  // One step down per slot when over budget: HI → STD (quality 'hi'), STD → LITE (quality 'std'); LITE has nothing lighter.
+  const step: DetailLevel | null = quality === 'hi' ? 'full' : quality === 'std' ? 'lod1' : null;
   const costs: Partial<Record<MeshSlotId, SlotCost>> = {};
   for (const [slot, ms] of bySlot) costs[slot] = { full: countTriangles(...ms) };
-  const limit = opts.triangleBudget === undefined ? TRIANGLE_BUDGET : opts.triangleBudget;
+  const limit = opts.triangleBudget === undefined ? (quality === 'hi' ? HI_BUDGET : TRIANGLE_BUDGET) : opts.triangleBudget;
   const total = Object.values(costs).reduce((n, c) => n + c!.full, 0);
   if (limit !== null && total > limit) {
     for (const slot of bySlot.keys()) {
       if (slot === 'body') continue;
-      costs[slot]!.lod1 = getPreset(slot, config[slot].preset)?.lighterTriangles?.(ctx, config[slot]) ?? null;
+      const sel = config[slot];
+      const preset = getPreset(slot, sel.preset);
+      if (quality === 'hi') {
+        costs[slot]!.lod1 = slotTier[slot] === 'hi' ? (preset?.tierTriangles?.(ctx, sel, 'std') ?? null) : null;
+      } else if (quality === 'std') {
+        costs[slot]!.lod1 = preset?.lighterTriangles?.(ctx, sel) ?? null;
+      } else {
+        costs[slot]!.lod1 = null;
+      }
     }
   }
   const budget = fitTriangleBudget(costs, limit);
-  for (const slot of budget.lod1) {
+  // On HI, parts without a HI copy are already STD: "no lighter variant" would be misleading there.
+  if (quality === 'hi') budget.missingLod = [];
+  for (const slot of step ? budget.lod1 : []) {
     bySlot.get(slot)?.forEach((m) => m.geometry.dispose());
-    buildSlot(slot, { ...ctx, detail: 'lod1' });
+    buildSlot(slot, step!, true);
   }
   if (budget.lod1.length) budget.total = [...bySlot.values()].reduce((n, ms) => n + countTriangles(...ms), 0);
+  budget.tier = quality;
+  budget.slotTier = slotTier;
   for (const slot of MESH_SLOTS) {
     for (const mesh of bySlot.get(slot) ?? []) {
       meshes.push(mesh);

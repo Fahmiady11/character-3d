@@ -1,0 +1,4 @@
+PENDING for the NEXT body rev (t1p 2026-12-31, do NOT republish just for these; builder has a code workaround):
+ - face3d mouth mesh: winding/normals face -Z (into the head) -> flip (face3d.build_face normal check uses the wrong reference).
+ - mouth head_square shape key lags the skin by ~0.9 mm (verts 1.5-1.9 mm behind the skin) -> conform the mouth sheet per head-shape key
+   (re-project the transferred key positions onto the morphed head surface + MOUTH_LIFT).

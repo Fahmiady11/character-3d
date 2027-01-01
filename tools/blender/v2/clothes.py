@@ -304,12 +304,14 @@ def sleeve_cuffs(sh, mats):
     return out
 
 
-def collar(f, mats, reach=0.030, drop=0.050, reach_front=0.012):
+def collar(f, mats, reach=0.030, drop=0.050, reach_front=0.012, nu=9, rows=4, thick=0.0045, back_fall=0.0,
+           rounded=False):
     """White turned-down collar: two flaps from the neckline folding down onto the shoulders, pointed in front.
-    reach / drop: how far the flaps spread over the shoulders / how low the front points fall."""
+    reach / drop: how far the flaps spread over the shoulders / how low the front points fall. nu/rows/thick/
+    rounded: a finer grid with a smooth (Bezier) roll instead of two flat planes; back_fall: the back of the collar
+    falls down over the yoke instead of standing out as a flat shelf (Q65 button-up review)."""
     g = shirt_surface(f)
     flaps = []
-    nu, rows = 9, 4
     for s in (1, -1):
         V = []
         for i in range(nu):
@@ -322,10 +324,11 @@ def collar(f, mats, reach=0.030, drop=0.050, reach_front=0.012):
             r_in = C.surface_along(f, np.array([0, y_in, 0.003]), d_in[None])[0] + 0.007
             p_in = np.array([0, y_in, 0.003]) + d_in * r_in
             # outer edge lies on the shirt; front points drop low
-            y_out = 0.588 - drop * (1 - u) ** 2.2 + 0.004 * u
+            y_out = 0.588 - drop * (1 - u) ** 2.2 + 0.004 * u - back_fall * u ** 1.5
             d_out = np.array([s * math.sin(th_out), 0, math.cos(th_out)])
             r_out = C.surface_along(g, np.array([0, y_out, 0.0]), d_out[None])[0] + 0.004
-            r_out = min(r_out, r_in + reach + reach_front * (1 - u))
+            back = 1 - 0.5 * u if back_fall else 1.0       # a falling back collar spreads less over the yoke
+            r_out = min(r_out, r_in + reach * back + reach_front * (1 - u))
             p_out = np.array([0, y_out, 0.0]) + d_out * r_out
             p_out = C.project(lambda Q: g(Q) - 0.004, p_out[None], iters=10)[0]
             # fold ridge: above/outside the straight line
@@ -335,7 +338,9 @@ def collar(f, mats, reach=0.030, drop=0.050, reach_front=0.012):
             p_fold = p_in + np.array([0, 0.008, 0]) + radial * 0.006
             for v in range(rows):
                 t = v / (rows - 1)
-                if t < 0.34:
+                if rounded:                          # quadratic Bezier in -> fold -> out: one smooth rolled curve
+                    q = (1 - t) ** 2 * p_in + 2 * (1 - t) * t * (p_fold + radial * 0.004) + t * t * p_out
+                elif t < 0.34:
                     q = p_in + (p_fold - p_in) * (t / 0.34)
                 else:
                     tt = (t - 0.34) / 0.66
@@ -347,7 +352,7 @@ def collar(f, mats, reach=0.030, drop=0.050, reach_front=0.012):
                 a = i * rows + v
                 F.append([a, a + 1, a + rows + 1, a + rows] if s > 0 else [a, a + rows, a + rows + 1, a + 1])
         o = C.mesh_obj(f"collar_{'L' if s > 0 else 'R'}", np.array(V), F, mats["detail"])
-        solidify(o, 0.0045, 0)
+        solidify(o, thick, 0)
         o["layer"] = 3
         flaps.append(o)
     return flaps
@@ -421,7 +426,8 @@ def build_pants(body, f, labels, mats):
     return pa
 
 
-def leg_cuffs(pa, mat, rw=0.0060, rh=0.014, out_push=0.003, lift=0.0075, n=40, segs=6, name="pcuff", y_max=0.15):
+def leg_cuffs(pa, mat, rw=0.0060, rh=0.014, out_push=0.003, lift=0.0075, n=40, segs=6, name="pcuff", y_max=0.15,
+              box=1.0, gap_at=None):
     """Rolled trouser cuffs for the tilted Q61 hem: the hem loop is resampled by angle round the LEG AXIS, and the
     band cross-section is horizontal-radial x vertical (a tilted loop's centroid frame would lean the band into the
     leg at the back)."""
@@ -437,11 +443,25 @@ def leg_cuffs(pa, mat, rw=0.0060, rh=0.014, out_push=0.003, lift=0.0075, n=40, s
             base = p + d * out_push + np.array([0, lift, 0])
             for k in range(segs):
                 a = 2 * math.pi * k / segs
-                V.append(base + d * rw * math.cos(a) + np.array([0, rh * math.sin(a), 0]))
+                ca, sa = math.cos(a), math.sin(a)
+                # box < 1: superellipse section = a FLAT cylinder band (rib), 1 = round roll
+                ca, sa = math.copysign(abs(ca) ** box, ca), math.copysign(abs(sa) ** box, sa)
+                V.append(base + d * rw * ca + np.array([0, rh * sa, 0]))
+        skip = set()
+        if gap_at is not None:          # open the band round one angle (side vent): drop the faces there
+            th = np.arctan2((ring[:, 0] - s * LEG_X) * s, ring[:, 2] - LEG_Z)
+            skip = {i for i in range(n) if abs(th[i] - gap_at[0]) < gap_at[1]}
         for i in range(n):
+            if i in skip:
+                continue
             for k in range(segs):
                 a, b = i * segs + k, i * segs + (k + 1) % segs
                 F.append([a, b, ((i + 1) % n) * segs + (k + 1) % segs, ((i + 1) % n) * segs + k])
+        for i in skip:                  # cap the band ends at the vent (open tube ends read as dark squares)
+            if (i - 1) % n not in skip:
+                F.append([i * segs + k for k in range(segs)][::-1])
+            if (i + 1) % n not in skip:
+                F.append([((i + 1) % n) * segs + k for k in range(segs)])
         o = C.mesh_obj(f"{name}_{'L' if s > 0 else 'R'}", np.array(V), F, mat)
         C.fix_normals(o)
         o["layer"] = 1

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Proportions, SocketId } from '../config/schema';
 import { BONE_INDEX, BONE_NAMES, BONE_PARENT, boneName, type BoneId } from './bones';
 import { FINGER_NAMES, FINGER_REST } from './fingers';
+import type { HairBones } from './hairBones';
 
 /**
  * Character space: +Y up, character faces +Z, character's left = +X.
@@ -44,6 +45,8 @@ export interface RigInfo {
   sockets: Record<SocketId, Socket>;
   proportions: Proportions;
   dims: RigDims;
+  /** Hair bones appended by the build (SPEC Q74, src/rig/hairBones.ts); absent = none. */
+  hair?: HairBones;
 }
 
 export function computeDims(p: Proportions): RigDims {

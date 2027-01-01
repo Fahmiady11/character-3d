@@ -1,3 +1,4 @@
+import { isFaceShapeKey } from '../face/blendshapes';
 import { createDefaultConfig } from './defaults';
 import {
   ACCESSORY_SLOTS, BODY_FRAMES, BODY_TYPES, CONFIG_VERSION, GESTURE_IDS, HEAD_SHAPES, NONE, POSE_IDS, PROPORTION_RANGE,
@@ -162,6 +163,13 @@ export function migrate(input: unknown): CharacterConfig {
       }
     }
     if (typeof raw.face.expression === 'string') face.expression = raw.face.expression;
+    if (isObj(raw.face.weights)) {
+      const w: Record<string, number> = {};
+      for (const [k, v] of Object.entries(raw.face.weights)) {
+        if (isFaceShapeKey(k) && typeof v === 'number' && Number.isFinite(v) && v !== 0) w[k] = Math.max(-1, Math.min(1, v));
+      }
+      if (Object.keys(w).length) face.weights = w;
+    }
   }
 
   const rawSkin = isObj(raw.skin) ? raw.skin : {};

@@ -6,7 +6,9 @@ frame of poses.json (src/anim presets, via dump-poses.mjs), evaluated at export 
 
 Counts per preset (max over the frames of each clip; VISIBLE = seen from one of 12 directions):
   covering slots (tops/bottoms/shoes/outer):
-    skin through part     visible-body verts under the part at rest that end up outside it
+    skin through part     visible-body verts under the part at rest that end up > 0.5 mm outside it, nearest face NOT
+                          an opening face (poke-through, any distance)
+    skin exposed at openings   same but nearest an opening face (leg / sleeve / neck opening: real exposed skin)
     part in body          part verts inside the visible (un-culled) body
   hair:     hair in body (no-hat variant), under-hat hair through the default hat
   hats:     under-hat hair through hat, head through hat, hat in body
@@ -61,6 +63,41 @@ def inside(points, layer, max_d=0.02):
     return (sd < -TOL) & ~bnd
 
 
+def opening_faces(layer, reach=0.015):
+    """Faces within `reach` of an open edge (leg / sleeve / neck / hem openings) of a posed shell layer."""
+    from mathutils.kdtree import KDTree
+    F = layer.F
+    cen = np.array([np.mean([layer.V[i] for i in f], axis=0) for f in F]) if F else np.zeros((0, 3))
+    bidx = np.nonzero(layer.BF)[0]
+    near = np.zeros(len(F), bool)
+    if len(bidx):
+        kd = KDTree(len(bidx))
+        for j, i in enumerate(bidx):
+            kd.insert(cen[i], j)
+        kd.balance()
+        for i, c in enumerate(cen):
+            near[i] = kd.find(c)[2] < reach
+    return near
+
+
+def skin_poke(layer, pts, near, max_d=0.08):
+    """Per point: (outside by > TOL, nearest face is an opening face). Outside + not near an opening = poke-through
+    at ANY distance; outside + near an opening = skin seen through / out of the opening (exposed, not a defect)."""
+    poke = np.zeros(len(pts), bool)
+    exposed = np.zeros(len(pts), bool)
+    for i, p in enumerate(pts):
+        hit = layer.bvh.find_nearest(p, max_d) if layer.bvh is not None else (None,)
+        if hit[0] is None:
+            continue
+        loc, n, fi, d = hit
+        if (p - loc).dot(n) > 0 and d > TOL:
+            if near[fi]:
+                exposed[i] = True
+            else:
+                poke[i] = True
+    return poke, exposed
+
+
 def objs_variant(part, variant):
     return [o for o in part.objs if o.get("cb_variant") in (None, variant)]
 
@@ -92,10 +129,14 @@ def frame_checks(sc, part, worn, vis_body, cand):
         bp = pts_of([vis_body])
         sub = [bp[i] for i in cand]
         sd, bnd = shell.signed(sub, 0.03) if sub else (np.zeros(0), np.zeros(0, bool))
-        count("skin through part", sub, (sd > TOL) & ~bnd)
+        # poke-through vs exposed (t1p rule): outside the fabric and NOT nearest an opening face = poke-through (any
+        # distance, counted); nearest an opening face = skin seen through / out of the opening (reported, not a defect)
+        poke, exposed = skin_poke(shell, sub, opening_faces(shell)) if sub else (np.zeros(0, bool), np.zeros(0, bool))
+        count("skin through part", sub, poke)
+        res["skin exposed at openings"] = int(exposed.sum())
         dump = os.environ.get("CB_DUMP")
         if dump and REST_BP is not None and (res["skin through part VISIBLE"] or (dump == "2" and res["skin through part"])):
-            hi = [cand[i] for i in np.nonzero((sd > TOL) & ~bnd)[0]]
+            hi = [cand[i] for i in np.nonzero(poke)[0]]
             vm = visible_mask([bp[i] for i in hi], scene)
             print("DUMP skin rest(three)", [(list(np.round(C.np_from_bl(REST_BP[i:i + 1])[0], 3)), bool(m))
                                             for i, m in zip(hi, vm) if m or dump == "2"])
@@ -323,7 +364,7 @@ def main():
     if cat == "hair":                 # 1za.29 shape targets (hairmetrics.LIMITS) on the shipped GLBs
         import hairmetrics as HM
         lines += ["## hair shape metrics (shipped GLBs, hairmetrics.LIMITS)", "",
-                  "| preset | shell mm (<=10) | width@ear (<=1.12) | nape y (<=0.655) | fringe y (>=0.832) | verdict |",
+                  "| preset | shell mm (<=35) | width@ear (<=1.12) | nape y (<=0.655) | fringe y (>=0.832) | verdict |",
                   "|---|---|---|---|---|---|"]
         parts_dir = PL.arg("--dir", K.PARTS_DIR)
         fhd = HM.B.group_sdf(HM.B.build_parts()["head"])
@@ -339,6 +380,12 @@ def main():
             lines.append(f"| {pid} | {m['shell_mm']:.1f} | {m['width_ratio']:.3f} | {m['nape_y']:.3f} | "
                          f"{m['fringe_y']:.3f} | {'PASS' if not bad else 'FAIL ' + ','.join(bad)} |")
         lines.append("")
+    if cat == "glasses":              # Q76: glasses vs ear / skin / tucked hair, all heads x frames x lod0+lod1
+        import glassclear as GC      # (loads the shipped GLBs in a fresh scene: keep this the last scene use)
+        grows, gfails = GC.check(PL.arg("--dir", K.PARTS_DIR))
+        lines += ["## glasses clearance (shipped GLBs, glassclear: ear gap >= 1.5 mm, 0 in skin, 0 hidden by "
+                  "glasses_tuck hair)", "", GC.table(grows), ""]
+        failing += gfails
     md = "\n".join(lines)
     with open(os.path.join(out, "penetration.json"), "w") as fh:
         json.dump(report, fh, indent=1)

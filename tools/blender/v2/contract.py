@@ -25,6 +25,8 @@ SLOTS = [s for v in CATEGORY_SLOTS.values() for s in v]
 # (body after culling + one of each) must stay < 25k: src/parts/glb/glb.test.ts checks it in the builder.
 BUDGET = {"body": 12800, "top": 3000, "bottom": 3000, "shoes": 2400, "outer": 2500, "hair": 5000, "hat": 2200,
           "glasses": 1500, "back": 2000, "handheld": 1000}
+# per-preset overrides (user-approved): SPEC Q71 hoodie = outer-ish top (hood + pocket + strings)
+PART_BUDGET = {"v2-hoodie": 3500, "v2-button-up": 3500}   # Q71 hoodie, Q71b button-up
 
 # layer contract: parts of these slots hide the body skin they cover (list of body vertex ids, see coverBody)
 COVERING_SLOTS = ("top", "bottom", "shoes", "outer")

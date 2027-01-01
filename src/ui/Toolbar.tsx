@@ -5,7 +5,7 @@ import type { MaterialMode } from '../parts/materials';
 import { ThumbCard } from './ThumbCard';
 import { downloadBlob } from '../export/exportGlb';
 import { editorStore, useEditor } from '../store/editorStore';
-import { budgetMessage } from '../parts/budget';
+import { budgetMessage, tierLabel } from '../parts/budget';
 import { usePreview } from './previewStore';
 import { ViewMenu } from './ViewMenu';
 
@@ -117,14 +117,16 @@ export function Toolbar() {
   );
 }
 
-/** Triangle budget note (lighter parts in use / still over budget); hidden when all is within budget. */
+/** Triangle count + quality tier on screen (Q77); ⓘ / ⚠ + tooltip when parts stepped down or still over budget. */
 function BudgetChip() {
   const budget = usePreview((s) => s.budget);
-  const msg = budget ? budgetMessage(budget) : null;
-  if (!budget || !msg) return null;
+  if (!budget) return null;
+  const msg = budgetMessage(budget);
+  const tier = tierLabel(budget);
+  const icon = budget.over ? '⚠ ' : msg ? 'ⓘ ' : '';
   return (
-    <span className={`budget-chip${budget.over ? ' over' : ''}`} role="status" title={msg}>
-      {budget.over ? '⚠' : 'ⓘ'} {(budget.total / 1000).toFixed(1)}k tris
+    <span className={`budget-chip${budget.over ? ' over' : ''}`} role="status" title={msg ?? `${tier} quality`}>
+      {icon}{tier} · {(budget.total / 1000).toFixed(1)}k tris
     </span>
   );
 }

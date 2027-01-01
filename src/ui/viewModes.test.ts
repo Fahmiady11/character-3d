@@ -176,10 +176,10 @@ describe('face decal in debug views', () => {
 describe('view settings + lighting (Q69)', () => {
   it('sanitizeView: defaults (shaded, PCF soft 2048, DoF off) and rejects bad values', () => {
     expect(sanitizeView(null)).toEqual(DEFAULT_VIEW);
-    expect(DEFAULT_VIEW).toMatchObject({ mode: 'shaded', shadows: true, shadowType: 'pcfsoft', shadowMapSize: 2048, dof: false });
-    expect(sanitizeView({ mode: 'weights', weightBone: 'Head', shadowMapSize: 4096, shadowType: 'pcf', dof: true, shadows: false }))
-      .toEqual({ mode: 'weights', weightBone: 'Head', shadowMapSize: 4096, shadowType: 'pcf', dof: true, shadows: false });
-    expect(sanitizeView({ mode: 'x', weightBone: 'Tail', shadowMapSize: 333, dof: 'yes' })).toEqual(DEFAULT_VIEW);
+    expect(DEFAULT_VIEW).toMatchObject({ mode: 'shaded', shadows: true, shadowType: 'pcfsoft', shadowMapSize: 2048, dof: false, hairPhysics: true });
+    expect(sanitizeView({ mode: 'weights', weightBone: 'Head', shadowMapSize: 4096, shadowType: 'pcf', dof: true, shadows: false, hairPhysics: false, quality: 'lite' }))
+      .toEqual({ mode: 'weights', weightBone: 'Head', shadowMapSize: 4096, shadowType: 'pcf', dof: true, shadows: false, hairPhysics: false, quality: 'lite' });
+    expect(sanitizeView({ mode: 'x', weightBone: 'Tail', shadowMapSize: 333, dof: 'yes', hairPhysics: 1, quality: 'ultra' })).toEqual(DEFAULT_VIEW);
   });
 
   it('shadow params: default = the old cozy numbers; bias shrinks with texel size; soft keeps world penumbra', () => {

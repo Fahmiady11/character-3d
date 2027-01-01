@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MESH_SLOTS, type MeshSlotId } from '../../config/schema';
 import { getPreset, registerPreset } from '../registry';
 import type { PartPreset } from '../types';
-import { buildFromTemplate, coverMask, COVERING_SLOTS, lod1Triangles } from './build';
+import { buildFromTemplate, builtTier, coverMask, COVERING_SLOTS, lod1Triangles, tierTriangles } from './build';
 import { V2_PARTS, type GlbPartInfo } from './pilot';
 import { templateFromScene, type FacePlateInfo, type PartTemplate } from './template';
 
@@ -117,6 +117,14 @@ export function registerGlbPreset(info: GlbPartInfo): PartPreset {
     lighterTriangles(ctx) {
       const tpl = templates.get(key(info.slot, info.id));
       return tpl ? lod1Triangles(tpl, ctx) : null;
+    },
+    tierTriangles(ctx, _params, tier) {
+      const tpl = templates.get(key(info.slot, info.id));
+      return tpl ? tierTriangles(tpl, ctx, tier) : null;
+    },
+    tierOf(ctx) {
+      const tpl = templates.get(key(info.slot, info.id));
+      return tpl ? builtTier(tpl, ctx.detail) : 'std';
     },
   });
 }

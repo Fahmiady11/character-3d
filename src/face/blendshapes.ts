@@ -15,7 +15,37 @@ export const ARKIT_KEYS = [
   'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight', 'tongueOut',
 ] as const;
 export type ArkitKey = (typeof ARKIT_KEYS)[number];
-export type FaceWeights = Partial<Record<ArkitKey, number>>;
+
+/** The full Apple ARKit 52 blendshape set (exact names; SPEC Q78). ARKIT_KEYS above = the subset the presets use. */
+export const ARKIT52_KEYS = [
+  'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
+  'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight',
+  'eyeBlinkLeft', 'eyeBlinkRight', 'eyeLookDownLeft', 'eyeLookDownRight', 'eyeLookInLeft', 'eyeLookInRight',
+  'eyeLookOutLeft', 'eyeLookOutRight', 'eyeLookUpLeft', 'eyeLookUpRight', 'eyeSquintLeft', 'eyeSquintRight',
+  'eyeWideLeft', 'eyeWideRight',
+  'jawForward', 'jawLeft', 'jawOpen', 'jawRight',
+  'mouthClose', 'mouthDimpleLeft', 'mouthDimpleRight', 'mouthFrownLeft', 'mouthFrownRight', 'mouthFunnel',
+  'mouthLeft', 'mouthLowerDownLeft', 'mouthLowerDownRight', 'mouthPressLeft', 'mouthPressRight', 'mouthPucker',
+  'mouthRight', 'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower', 'mouthShrugUpper', 'mouthSmileLeft',
+  'mouthSmileRight', 'mouthStretchLeft', 'mouthStretchRight', 'mouthUpperUpLeft', 'mouthUpperUpRight',
+  'noseSneerLeft', 'noseSneerRight', 'tongueOut',
+] as const;
+export type Arkit52Key = (typeof ARKIT52_KEYS)[number];
+
+/** The 15 Oculus / ReadyPlayerMe visemes (SPEC Q78; lip-sync later, the rig view previews them). */
+export const VISEME_KEYS = [
+  'viseme_sil', 'viseme_PP', 'viseme_FF', 'viseme_TH', 'viseme_DD', 'viseme_kk', 'viseme_CH', 'viseme_SS',
+  'viseme_nn', 'viseme_RR', 'viseme_aa', 'viseme_E', 'viseme_I', 'viseme_O', 'viseme_U',
+] as const;
+export type VisemeKey = (typeof VISEME_KEYS)[number];
+
+/** Every face morph the app drives by name: ARKit 52 + visemes. */
+export const FACE_SHAPE_KEYS: readonly FaceShapeKey[] = [...ARKIT52_KEYS, ...VISEME_KEYS];
+export type FaceShapeKey = Arkit52Key | VisemeKey;
+const FACE_SHAPE_SET = new Set<string>(FACE_SHAPE_KEYS);
+export const isFaceShapeKey = (k: string): k is FaceShapeKey => FACE_SHAPE_SET.has(k);
+
+export type FaceWeights = Partial<Record<FaceShapeKey, number>>;
 
 const both = (l: ArkitKey, r: ArkitKey, w: number): FaceWeights => ({ [l]: w, [r]: w });
 
@@ -66,6 +96,8 @@ export interface FaceLike {
   brows: { preset: string };
   mouth: { preset: string };
   expression: string;
+  /** Saved rig-view offsets (Q78), added on top of the expression (any ARKit 52 / viseme key). */
+  weights?: FaceWeights;
 }
 
 /** Feature-preset offsets of a face config. */
@@ -77,17 +109,20 @@ export function presetOffsets(face: FaceLike): FaceWeights {
 /** a + b per key (unclamped). */
 export function addWeights(a: FaceWeights, b: FaceWeights | undefined): FaceWeights {
   const out: FaceWeights = { ...a };
-  for (const [k, v] of Object.entries(b ?? {}) as [ArkitKey, number][]) out[k] = (out[k] ?? 0) + v;
+  for (const [k, v] of Object.entries(b ?? {}) as [FaceShapeKey, number][]) out[k] = (out[k] ?? 0) + v;
   return out;
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-/** Full weight set for a face config showing `expression` (+ `extra`, e.g. a blink): offsets + preset, clamped 0..1. */
+/**
+ * Full weight set for a face config showing `expression` (+ `extra`, e.g. a blink): offsets + preset + saved rig
+ * weights (`face.weights`), clamped 0..1.
+ */
 export function faceWeights(face: FaceLike, expression = face.expression, extra?: FaceWeights): FaceWeights {
-  const w = addWeights(addWeights(presetOffsets(face), EXPRESSION_WEIGHTS[expression] ?? {}), extra);
+  const w = addWeights(addWeights(addWeights(presetOffsets(face), EXPRESSION_WEIGHTS[expression] ?? {}), face.weights), extra);
   const out: FaceWeights = {};
-  for (const k of ARKIT_KEYS) {
+  for (const k of FACE_SHAPE_KEYS) {
     const v = w[k];
     if (v) out[k] = clamp01(v);
   }

@@ -73,7 +73,7 @@ export const POSE_IK_MAX = 1;
 /** Skin swatches from the body sheet (Q50); `skin.color` stays the source of truth (free picker allowed). */
 export const SKIN_SWATCHES = [
   { id: 'porcelain', label: 'Porcelain', color: '#fbe3d3' },
-  { id: 'peach-light', label: 'Peach Light', color: '#f6cba9' },
+  { id: 'peach-light', label: 'Peach Light', color: '#eeac84' },   // warmer default (ref colour pass, 2027-01-01)
   { id: 'warm-sand', label: 'Warm Sand', color: '#e8b48a' },
   { id: 'sun-kissed-tan', label: 'Sun-kissed Tan', color: '#d39a6c' },
   { id: 'olive', label: 'Olive', color: '#a8905e' },
@@ -129,6 +129,11 @@ export interface FaceConfig {
   cheeks: FaceFeature;
   /** Expression shown in the editor preview (atlas cell name). */
   expression: string;
+  /**
+   * Saved rig-view blendshape offsets (SPEC Q78): ARKit 52 / viseme name → weight in -1..1, added on top of the
+   * expression (result clamped 0..1). Absent = none. Written by the rig view's "Save to expression".
+   */
+  weights?: Partial<Record<string, number>>;
 }
 
 /** Slider multipliers, 1 = default chibi template. */

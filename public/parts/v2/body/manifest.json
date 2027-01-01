@@ -1,7 +1,7 @@
 {
  "version": 3,
  "slot": "body",
- "bodyHash": "7b8f342e0481",
+ "bodyHash": "b2b43a8b4c00",
  "morphs": {
   "body": [
    "slender",
@@ -25,7 +25,7 @@
    "id": "v2-chibi",
    "label": "Chibi",
    "file": "v2-chibi.glb",
-   "triangles": 12710,
+   "triangles": 12694,
    "facePlate": {
     "side": 0.33,
     "center": [0.0,0.759]

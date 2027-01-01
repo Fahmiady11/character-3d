@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import {
   BODY_FRAMES, BODY_TYPES, GESTURE_IDS, HAND_SIDES, HEAD_SHAPES, MESH_SLOTS, NONE, NORMAL_STRENGTH_RANGE, OPTIONAL_SLOTS, POSE_IDS,
-  PROPORTION_RANGE, ROUGHNESS_RANGE, SKIN_ROUGHNESS, SKIN_SWATCHES, SOCKET_IDS, effectiveMorphWeights, isAccessorySlot, regionRoughness,
+  PROPORTION_RANGE, ROUGHNESS_RANGE, SKIN_ROUGHNESS, SKIN_SWATCHES, SOCKET_IDS, dominantFrame, effectiveMorphWeights, isAccessorySlot,
+  regionRoughness, syncFrameDefaultHair, syncFrameDefaultTop,
   type AccessorySlotId, type CharacterConfig, type GestureId, type HandSide, type MeshSlotId, type MorphMix, type PoseId,
   type Proportions, type SlotId, type SocketId,
 } from '../config';
@@ -304,7 +305,12 @@ function BodyPanel() {
   return (
     <>
       <MorphPanel title="Body frame" ids={BODY_FRAMES} mix={frame}
-        edit={(fn, coalesce) => store().update((d) => fn(d.body.frame), coalesce ? { coalesce } : undefined)} />
+        edit={(fn, coalesce) => store().update((d) => {
+          const prev = dominantFrame(d.body.frame);
+          fn(d.body.frame);
+          syncFrameDefaultHair(d, prev);   // untouched default hair follows the frame (boy / girl ref)
+          syncFrameDefaultTop(d, prev);    // ... and so does the untouched default tee (girl: pocket tee)
+        }, coalesce ? { coalesce } : undefined)} />
       <MorphPanel title="Body type" ids={BODY_TYPES} mix={mix}
         edit={(fn, coalesce) => store().update((d) => fn(d.body.type), coalesce ? { coalesce } : undefined)} />
       <SkinSurface />

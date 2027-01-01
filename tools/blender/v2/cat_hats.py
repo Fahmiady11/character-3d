@@ -181,6 +181,8 @@ def cap(base):
         C.add_subsurf(o, 0, 2)
         RG.order_modifiers(o)
     return PL.Part("hat", "v2-cap", "Baseball cap", objs, decimate={}, lod=0.6,
+                   lod_drop=("hat_seam", "hat_eyelet"),           # lod1: seams/eyelets from the normal map only
+                   lod_ratio={"hat_crown": 0.85, "hat_brim": 0.85},
                    normal_maps=cap_relief(frame, center))
 
 

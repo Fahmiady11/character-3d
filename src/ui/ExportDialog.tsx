@@ -5,13 +5,21 @@ import { cozyLightingSource } from '../export/cozyLightingSource';
 import { exportClips, exportExtras } from '../export/clips';
 import { groundInfo } from '../ik/ground';
 import { collectGripTargets } from '../ik/grip';
-import { budgetMessage } from '../parts/budget';
+import { hairSpecOf } from '../rig/hairBones';
+import { QUALITY_LABEL, QUALITY_TIERS, TRIANGLE_BUDGET, budgetMessage, tierLabel, type QualityTier } from '../parts/budget';
 import { handPoseSource } from '../export/handPoseSource';
+import { exportBuildOptions } from '../export/quality';
 import { downloadBlob, exportGlb } from '../export/exportGlb';
 import { MaterialFactory } from '../parts/materials';
 import { editorStore, useEditor } from '../store/editorStore';
 import { disposeFaceMaterial, getFaceHelperSource, makeFaceMaterial } from './faceBridge';
 import { safeFileName } from './Toolbar';
+
+const QUALITY_HINT: Record<QualityTier, string> = {
+  hi: 'Smooth subdivided meshes for renders (parts without one use Standard). No triangle budget.',
+  std: 'Game default: auto-fits the triangle budget with lighter parts where needed.',
+  lite: 'Lightest meshes everywhere (parts without one use Standard).',
+};
 
 export function ExportDialog() {
   const open = useEditor((s) => s.exportOpen);
@@ -23,6 +31,7 @@ export function ExportDialog() {
   const [cozy, setCozy] = useState(false);
   const [handHelper, setHandHelper] = useState(true);
   const [fullDetail, setFullDetail] = useState(false);
+  const [quality, setQuality] = useState<QualityTier>('std');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const close = () => editorStore.getState().setExportOpen(false);
@@ -58,12 +67,13 @@ export function ExportDialog() {
     const face = makeFaceMaterial(config.face);
     const materials = new MaterialFactory({ mode: 'standard', faceMaterial: face });
     try {
-      const built = buildCharacter(config, { materials, onMissingPreset: () => {}, triangleBudget: fullDetail ? null : undefined });
+      const built = buildCharacter(config, { materials, onMissingPreset: () => {}, ...exportBuildOptions(quality, fullDetail) });
       const file = safeFileName(name);
       const glb = await exportGlb(built.root, {
         scale,
         clips: exportClips(built.clips, config, clips, {
           ground: groundInfo(built.meshes, built.rig), grips: collectGripTargets(built.meshes, config), meshes: built.meshes,
+          hair: hairSpecOf(built.rig),
         }),
         extras: exportExtras(config, built.meshes),
       });
@@ -73,7 +83,7 @@ export function ExportDialog() {
       if (cozy) downloadBlob(cozyLightingSource, 'cozy-lighting.js', 'text/javascript');
       const kb = (glb.byteLength / 1024).toFixed(0);
       const note = budgetMessage(built.budget);
-      setStatus(`Done — ${file}.glb (${kb} KB, ${countTriangles(built.root)} triangles).${note ? ` ${note}` : ''}`);
+      setStatus(`Done — ${file}.glb (${kb} KB, ${countTriangles(built.root)} triangles, ${tierLabel(built.budget)}).${note ? ` ${note}` : ''}`);
       built.root.traverse((o) => (o as { geometry?: { dispose(): void } }).geometry?.dispose());
     } catch (e) {
       console.error(e);
@@ -136,9 +146,20 @@ export function ExportDialog() {
           <span>Also download <code>hand-pose-helper.js</code> (finger gestures layered over any clip; <code>applyConfiguredHandPose(model)</code> restores the gestures picked here)</span>
         </label>
 
+        <fieldset className="field">
+          <legend>Quality</legend>
+          <div className="segmented" role="radiogroup" aria-label="Export quality">
+            {QUALITY_TIERS.map((t) => (
+              <button key={t} type="button" role="radio" aria-checked={quality === t} className={quality === t ? 'active' : ''}
+                onClick={() => setQuality(t)}>{QUALITY_LABEL[t]}</button>
+            ))}
+          </div>
+          <small className="hint">{QUALITY_HINT[quality]}</small>
+        </fieldset>
+
         <label className="check">
-          <input type="checkbox" checked={fullDetail} onChange={(e) => setFullDetail(e.target.checked)} />
-          <span>Ignore the 26.5k triangle budget (always full detail)</span>
+          <input type="checkbox" checked={fullDetail || quality === 'hi'} disabled={quality === 'hi'} onChange={(e) => setFullDetail(e.target.checked)} />
+          <span>Ignore the {TRIANGLE_BUDGET / 1000}k triangle budget (no lighter parts){quality === 'hi' ? ' — High has no budget' : ''}</span>
         </label>
 
         {status && <p className="status">{status}</p>}

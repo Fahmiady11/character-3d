@@ -4,12 +4,13 @@
  * ARKit morphs — cb-s1 rev10) is loaded.
  */
 import * as THREE from 'three';
-import { ARKIT_KEYS, BLINK_PERIOD, blinkWeight, type FaceWeights } from './blendshapes';
+import { BLINK_PERIOD, FACE_SHAPE_KEYS, blinkWeight, type FaceWeights } from './blendshapes';
 
 /** Colour regions of the 3D face meshes (the `face` atlas plate region retires with them). */
 export const FACE3D_REGIONS = ['eye', 'eye_hl', 'brow', 'mouth', 'tongue', 'blush'] as const;
 
-const ARKIT_SET = new Set<string>(ARKIT_KEYS);
+/** ARKit 52 + visemes (Q78): every face morph the app drives by name. */
+const ARKIT_SET = new Set<string>(FACE_SHAPE_KEYS);
 
 /** True when any mesh carries ARKit face morphs or a 3D face region (feature-detect for the 3D path). */
 export function isFace3D(meshes: readonly THREE.Object3D[]): boolean {

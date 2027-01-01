@@ -1,16 +1,38 @@
 {
  "version": 3,
  "slot": "hair",
- "bodyHash": "7b8f342e0481",
+ "bodyHash": "b2b43a8b4c00",
  "parts": [
+  {
+   "id": "v2-short-textured",
+   "label": "Short textured",
+   "file": "v2-short-textured.glb",
+   "triangles": 4684,
+   "lod1": 4015,
+   "variants": {
+    "hat": 3888
+   },
+   "normalMaps": 4
+  },
+  {
+   "id": "v2-short-pigtails",
+   "label": "Short pigtails",
+   "file": "v2-short-pigtails.glb",
+   "triangles": 4792,
+   "lod1": 3992,
+   "variants": {
+    "hat": 4504
+   },
+   "normalMaps": 4
+  },
   {
    "id": "v2-side-part",
    "label": "Side part",
    "file": "v2-side-part.glb",
-   "triangles": 3968,
-   "lod1": 2379,
+   "triangles": 4393,
+   "lod1": 3628,
    "variants": {
-    "hat": 3904
+    "hat": 3955
    },
    "normalMaps": 4
   }

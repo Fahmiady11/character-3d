@@ -29,7 +29,7 @@ import pipeline as PL  # noqa: E402
 import render as RD  # noqa: E402
 
 VIEW_AZ = {"front": 0, "3q": 35, "side": 90, "back": 180, "3qb": 145, "left": -90, "top": 0}
-REGION_COLOR = {"skin": "#f6cba9", "hair": os.environ.get("CB_HAIR", "#8a5236")}   # app defaults (config)
+REGION_COLOR = {"skin": os.environ.get("CB_SKIN", "#eeac84"), "hair": os.environ.get("CB_HAIR", "#8a5236")}   # app defaults (config)
 
 
 def runs(r):
@@ -134,13 +134,16 @@ def main():
         for o in [o for o in v if o.type == "MESH" and not any(m.type == "ARMATURE" for m in o.modifiers)]:
             o.hide_render = True
         v[:] = [o for o in v if not (o.type == "MESH" and o.hide_render)]
-    for o in [o for v in objs.values() for o in v if o.type == "MESH"]:
+    # CB_TINT="top:main=#6f9fcb,shoes:accent=#..." recolours a slot's region (what the app's colour picker does)
+    tint = dict(t.split("=") for t in os.environ.get("CB_TINT", "").split(",") if "=" in t)
+    for pk, o in [(pk, o) for pk, v in objs.items() for o in v if o.type == "MESH"]:
         for s in o.material_slots:
             if s.material is not None:
                 reg = s.material.name.split(".")[0]
-                if reg in REGION_COLOR:
+                col = tint.get(f"{str(pk).split('/')[0]}:{reg}", REGION_COLOR.get(reg))
+                if col:
                     s.material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = \
-                        (*C.hex_rgb(REGION_COLOR[reg]), 1)
+                        (*C.hex_rgb(col), 1)
                 bs0 = s.material.node_tree.nodes.get("Principled BSDF")
                 if os.environ.get("CB_NO_NM") and bs0 is not None:      # diagnose: geometry only (no baked relief)
                     for ln in list(bs0.inputs["Normal"].links):
@@ -153,8 +156,11 @@ def main():
                         if k in bs.inputs:
                             bs.inputs[k].default_value = 0.0
                     bs.inputs["Roughness"].default_value = 0.6
-        lod_on = "--lod" in a                       # cb_lod = 1 copies (budget fitter) replace the full meshes only with --lod
-        if bool(o.get("cb_lod")) != lod_on and any(p.get("cb_lod") for p in bpy.data.objects if p.get("cb_key") == o.get("cb_key")):
+        # tiers: STD (cb_lod absent) by default; --lod shows LITE (cb_lod 1), --hi shows HI (cb_lod 'hi', Q77);
+        # a part without the requested tier shows its STD meshes
+        want = 1 if "--lod" in a else "hi" if "--hi" in a else None
+        present = {p.get("cb_lod") for p in bpy.data.objects if p.get("cb_key") == o.get("cb_key")}
+        if o.get("cb_lod") != (want if want in present else None):
             o.hide_render = True
         if o.name.startswith("face") or o.get("cb_variant") == "hat" and not any(k.startswith("hat/") for k in keys):
             o.hide_render = True

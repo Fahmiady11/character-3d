@@ -385,7 +385,17 @@ def kd_of(P):
 
 def transfer_keys(dst, P_body, deltas, kd, k=6, src_index=None):
     P = verts(dst)
-    if src_index is not None:
+    carried = {n: dst.data.attributes.get("cbd_" + n) for n in deltas}
+    if all(a is not None and a.domain == "POINT" for a in carried.values()):
+        # per-vertex deltas carried as attributes (set before a topology edit; interpolated along cut edges)
+        out = {}
+        for n, a in carried.items():
+            D = np.zeros(len(P) * 3)
+            a.data.foreach_get("vector", D)
+            out[n] = D.reshape(-1, 3)
+        for n in list(carried):
+            dst.data.attributes.remove(dst.data.attributes["cbd_" + n])
+    elif src_index is not None:
         idx = src_index
         out = {n: D[idx] for n, D in deltas.items()}
     else:

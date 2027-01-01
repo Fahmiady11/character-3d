@@ -17,6 +17,7 @@ Every run rebuilds the SAME deterministic base (body + 52-bone armature + heat w
 public/parts/v2/<slot>/<id>.glb + public/parts/v2/<slot>/manifest.json for the slot(s) it owns.
 """
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -61,10 +62,10 @@ def materials():
         "pants_cuff": C.material("accent.001", "#7fa1cb", 0.8, sheen=0.35),
         "shoe": C.material("main.002", "#2f3a52", 0.6, sheen=0.3),
         "sole": C.material("detail.002", "#f4f1ea", 0.55),
-        "hair": C.material("hair", "#8a5236", 0.72),     # matte clay like skin/clothes (no gloss streaks, user review)
+        "hair": C.material("hair", "#7a4a2e", 0.80),     # matte clay like skin/clothes (no gloss streaks, user review)
         "hat": C.material("main.003", "#4c9a5b", 0.7, sheen=0.35),
         "hat_accent": C.material("accent.003", "#3f8a4e", 0.7, sheen=0.35),
-        "glasses": C.material("main.004", "#2a2421", 0.35),
+        "glasses": C.material("main.004", "#8fd3c1", 0.7),   # Q73 matte mint clay
         "eye": C.material("eye", C.COLORS["eye"], 0.2),
         "white": C.material("eye_hl", C.COLORS["white"], 0.3),
         "brow": C.material("brow", "#4a3426", 0.6),   # = default face brows colour (config)
@@ -101,7 +102,8 @@ class Base:
         RG.smooth_thumb_root(body)          # seamless thumb base in every gesture (P0 hand tear)
         RG.order_modifiers(body)
         for o in B.ears_nose(parts, self.mats):
-            C.add_subsurf(o, 1, 1)
+            if not o.get("no_subsurf"):
+                C.add_subsurf(o, 1, 1)
             baked = C.evaluated_copy(o, o.name + "_b")
             bpy.data.objects.remove(o)
             RG.set_weights(baked, np.tile(np.eye(len(RG.BONES))[RG.BONES.index("Head")], (len(baked.data.vertices), 1)))
@@ -154,9 +156,23 @@ class Part:
     extra: dict = field(default_factory=dict)
     # lighter copy for the runtime budget fitter (docs/TRI-BUDGET.md, cb_lod = 1): collapse ratio, None = slot default
     lod: Optional[float] = None
+    # HI tier: hook on the HI-baked objects before post_bake (e.g. re-cut colour panels on the smoothed mesh)
+    hi_post: Optional[Callable] = None
+    # lod1 control (Q76): source-object prefixes left OUT of lod1 (detail from the normal map), per-prefix collapse
+    # ratios (override `lod`), explicit coarse lod1 source objects (baked as-is, not decimated)
+    lod_drop: tuple = ()
+    lod_ratio: dict = field(default_factory=dict)
+    lod_objs: list = field(default_factory=list)
+    # hooks: on the lod1 copies after decimation, and after the body-morph keys are transferred: (objs, base) -> None
+    post_lod: Optional[Callable] = None
+    post_keys: Optional[Callable] = None
 
 
 LOD_DEFAULT = {"top": 0.6, "bottom": 0.6, "shoes": 0.6, "outer": 0.6}
+# Q77 quality tiers: HI copies (cb_lod='hi') only with CB_HI=1 until the app reads them (STD = untagged, LITE = 1)
+HI_ON = os.environ.get("CB_HI") == "1"
+HI_BUDGET = {"body": 36000, "hair": 14000, "top": 14000, "bottom": 12000, "shoes": 9000, "hat": 6000, "glasses": 4000,
+             "outer": 14000, "back": 5000, "handheld": 4000}   # Q77b: clothing raised so shells take full L1
 
 
 def _ratio(name, table):
@@ -166,10 +182,123 @@ def _ratio(name, table):
     return None
 
 
+HI_NM_STRENGTH = 0.6
+HI_SHELL = ("shirt", "pants", "shoe_L", "shoe_R", "skirt", "hood")
+HI_SMALL = ("cuff_", "pcuff", "neck_rib", "hem_band", "rib", "lace", "sole", "string", "aglet", "collar", "hood_rim",
+            "shoe_collar", "shoe_tongue", "waistband", "beltloop", "jbutton", "rivet", "button")
+
+
+def _bake_at(o, level):
+    """Bake o with its subdivision at `level` (viewport levels = the export level; a SUBSURF is added if missing)."""
+    mods = [m for m in o.modifiers if m.type == "SUBSURF"]
+    added = None
+    if not mods:
+        added = o.modifiers.new("hi_subsurf", "SUBSURF")
+        added.levels = level
+        added.render_levels = level
+        RG.order_modifiers(o)
+        mods = [added]
+    old = [m.levels for m in mods]
+    for m in mods:
+        m.levels = level
+    try:
+        b = X.bake(o, o.name + "_hi_x")
+    finally:
+        for m, lv in zip(mods, old):
+            m.levels = lv
+        if added is not None:
+            o.modifiers.remove(added)
+    for poly in b.data.polygons:              # smooth shading, no auto-smooth splits on HI
+        poly.use_smooth = True
+    return b
+
+
+def bake_hi(base, part):
+    """Q77 HI tier: every source object baked one (shells) / two (small round parts: cuffs, ribs, bands, laces,
+    soles, cords) Catmull-Clark levels up (STD exports the level-0 cage); src_index is carried (exact morph keys).
+    Levels step down, biggest object first, until the part sits <= 90 % of its HI budget."""
+    budget = HI_BUDGET.get(part.slot, 9000)
+    lv = {o.name: (2 if o.name.startswith(HI_SMALL) else 1) for o in part.objs}
+    cache = {}
+
+    def get(o):
+        k = (o.name, lv[o.name])
+        if k not in cache:
+            cache[k] = _bake_at(o, lv[o.name])
+        return cache[k]
+    fit = None
+    target = budget / 1.22 if part.hi_post else budget    # hi_post (panel re-cut) adds ~20 % faces afterwards
+    while True:
+        tri = {o.name: X.tris([get(o)]) for o in part.objs}
+        plain = [o for o in part.objs if o.get("cb_variant") != "hat"]
+        var = [o for o in part.objs if o.get("cb_variant") == "hat"]
+        total = max(sum(tri[o.name] for o in plain), sum(tri[o.name] for o in var))
+        if total <= target:               # Q77b: fill the (raised) budget; step down only when over it
+            break
+        cand = [o for o in part.objs if lv[o.name] > 0]
+        if not cand:
+            break
+        # the SHELLS carry the silhouette: keep them at L1 longest; trim small parts (L2 -> L1 -> L0) first
+        small = [o for o in cand if not o.name.startswith(HI_SHELL)]
+        if not small and total <= 1.35 * target:
+            fit = target / total                        # only shells left at L1: thin them a little instead of
+            break                                       # dropping a whole shell back to the raw cage
+        pool = [o for o in small if lv[o.name] == 2] or small or cand
+        big = max(pool, key=lambda o: tri[o.name])
+        stem = re.sub(r"_[LR](?=(\.\d+)?$)", "", big.name)          # step L/R pairs together (symmetric HI)
+        lvl = lv[big.name]                                             # (captured: big itself is in cand)
+        for o in cand:
+            if re.sub(r"_[LR](?=(\.\d+)?$)", "", o.name) == stem and lv[o.name] == lvl:
+                lv[o.name] -= 1
+    his = []
+    for (name, level), b in list(cache.items()):
+        if lv[name] != level:
+            bpy.data.objects.remove(b)
+            continue
+        o = bpy.data.objects[name]
+        b["src_obj"] = o.name
+        if "cb_variant" in o:
+            b["cb_variant"] = o["cb_variant"]
+        b["cb_lod"] = "hi"
+        X.attach(b, base.arm)
+        his.append(b)
+    if fit is not None:
+        for b in his:
+            si = X.src_index_of(b, len(base.Pb))        # carry exact morph deltas through the collapse
+            if si is not None:
+                for n, D in base.deltas.items():
+                    a = b.data.attributes.new("cbd_" + n, "FLOAT_VECTOR", "POINT")
+                    a.data.foreach_set("vector", np.asarray(D[si], dtype=np.float32).ravel())
+    if fit is not None and part.hi_post:
+        # panels are re-cut by hi_post anyway: thin FIRST with the colour seams flattened (seam protection blocked
+        # the collapse), leaving ~8 % headroom for the faces the re-cut adds
+        for b in his:
+            if X.tris([b]) > 96:
+                b.data.polygons.foreach_set("material_index", np.zeros(len(b.data.polygons), dtype=np.int32))
+        total = sum(X.tris([b]) for b in his)
+        for b in his:
+            if X.tris([b]) > 96 and total > target:
+                X.decimate(b, max(target / total * 0.97, 0.3))
+    if part.hi_post:
+        his = part.hi_post(his, base) or his
+    if fit is not None:                                 # thin to fit (after hi_post: re-cut panels add faces)
+        for _ in range(6):
+            total = sum(X.tris([b]) for b in his)
+            if total <= budget:
+                break
+            r = budget / total * 0.95
+            for b in his:
+                if X.tris([b]) > 96:
+                    X.decimate(b, max(r, 0.3))
+    log(f"  HI {part.id}: " + ", ".join(f"{k}=L{v}" for k, v in lv.items()) +
+        f" -> {sum(X.tris([b]) for b in his)} tris (budget {budget})")
+    return his
+
+
 def export_part(base, part, out_dir):
     """Bake -> decimate -> post_bake -> morph keys -> cover ids -> budget check -> GLB. Returns manifest entry."""
     RG.apply_pose(base.arm, None)
-    baked = []
+    baked, his = [], []
     for o in part.objs:
         b = X.bake(o, o.name + "_x")
         b["src_obj"] = o.name
@@ -183,12 +312,31 @@ def export_part(base, part, out_dir):
             X.decimate(b, r)
             log(f"  decimate {o.name}: {n0} -> {X.tris([b])}")
         baked.append(b)
+    if HI_ON:
+        his = bake_hi(base, part)
     if part.post_bake:
         baked = part.post_bake(baked, base)
+        if his:
+            his = part.post_bake(his, base)
     ratio = part.lod if part.lod is not None else LOD_DEFAULT.get(part.slot)
-    if ratio:
+    if ratio or part.lod_objs:
         lods = []
-        for b in baked:
+        for o in part.lod_objs:                    # explicit coarse lod1 sources: bake as-is, no decimation
+            b = X.bake(o, o.name + "_lod1_x")
+            b["src_obj"] = o.name
+            for k in ("cb_variant",):
+                if k in o:
+                    b[k] = o[k]
+            X.attach(b, base.arm)
+            b["cb_lod"] = 1
+            a = b.data.attributes.get("src_index")
+            if a is not None:
+                b.data.attributes.remove(a)
+            lods.append(b)
+        for b in (baked if not part.lod_objs else []):
+            src = b.get("src_obj", b.name)
+            if any(src.startswith(p) for p in part.lod_drop):
+                continue
             c = b.copy()
             c.data = b.data.copy()
             bpy.context.scene.collection.objects.link(c)
@@ -197,21 +345,30 @@ def export_part(base, part, out_dir):
             a = c.data.attributes.get("src_index")
             if a is not None:                       # collapse interpolates it: use the nearest-surface key transfer
                 c.data.attributes.remove(a)
-            if X.tris([c]) > 48:
-                X.decimate(c, ratio)
+            r = _ratio(src, part.lod_ratio) or ratio
+            if X.tris([c]) > 48 and r and r < 1.0:
+                X.decimate(c, r)
             lods.append(c)
+        if part.post_lod and lods:
+            part.post_lod(lods, base)
         baked = baked + lods
+    baked = baked + his
     for b in baked:
         X.transfer_keys(b, base.Pb, base.deltas, base.kd, src_index=X.src_index_of(b, len(base.Pb)))
         a = b.data.attributes.get("src_index")
         if a is not None:
             b.data.attributes.remove(a)
+    if part.post_keys:
+        part.post_keys(baked, base)
     maps = 0
     for b in baked:
         src = b.get("src_obj", b.name.removesuffix("_x"))
         spec = _ratio(src, part.normal_maps)
         if spec is not None:
-            lodtag = "_lod1" if b.get("cb_lod") else ""           # own image: same name would replace the full map
+            lodtag = {1: "_lod1", "hi": "_hi"}.get(b.get("cb_lod"), "")   # own image (same name replaced the full map)
+            if b.get("cb_lod") == "hi":      # HI: dense smooth geometry; full-strength relief re-added bumpiness
+                spec = NMP.NM(spec.height, spec.size, spec.margin, spec.eps, spec.strength * HI_NM_STRENGTH,
+                              spec.max_tilt)
             NMP.bake_normal_map(b, spec, name=f"{part.id}_{src}{lodtag}")
             maps += 1
         elif b.type == "MESH" and not b.data.uv_layers:
@@ -226,7 +383,14 @@ def export_part(base, part, out_dir):
     plain = [b for b in full if b.get("cb_variant") != "hat"]
     var = [b for b in full if b.get("cb_variant") == "hat"]
     entry["triangles"] = max(X.tris(plain), X.tris(var))
-    lod = [b for b in baked if b.get("cb_lod")]
+    lod = [b for b in baked if b.get("cb_lod") == 1]
+    hi = [b for b in baked if b.get("cb_lod") == "hi"]
+    if hi:
+        entry["hi"] = max(X.tris([b for b in hi if b.get("cb_variant") != "hat"]),
+                          X.tris([b for b in hi if b.get("cb_variant") == "hat"]))
+        hb = HI_BUDGET.get(part.slot)
+        if hb and entry["hi"] > hb:
+            raise RuntimeError(f"{part.slot}/{part.id}: HI {entry['hi']} triangles > HI budget {hb}")
     if lod:
         entry["lod1"] = max(X.tris([b for b in lod if b.get("cb_variant") != "hat"]),
                             X.tris([b for b in lod if b.get("cb_variant") == "hat"]))
@@ -235,7 +399,7 @@ def export_part(base, part, out_dir):
     if maps:
         entry["normalMaps"] = maps
     entry.update(part.extra)
-    budget = K.BUDGET[part.slot]
+    budget = getattr(K, "PART_BUDGET", {}).get(part.id, K.BUDGET[part.slot])
     if entry["triangles"] > budget:
         log("over budget:", ", ".join(f"{b.name}={X.tris([b])}" for b in full))
         raise RuntimeError(f"{part.slot}/{part.id}: {entry['triangles']} triangles > budget {budget}")
@@ -245,7 +409,7 @@ def export_part(base, part, out_dir):
             o.name = "src_" + o.name
     import re
     for b in baked:     # plain node names (a 2nd preset's objects come out of Blender as "pants.001")
-        b.name = b.data.name = re.sub(r"\.\d{3}(?=(_lod1)?$)", "", b.name.removesuffix("_x"))
+        b.name = b.data.name = re.sub(r"\.\d{3}(?=(_lod1|_hi)?$)", "", b.name.removesuffix("_x"))
         b["cb_part"] = part.slot
         if "src_obj" in b:
             del b["src_obj"]

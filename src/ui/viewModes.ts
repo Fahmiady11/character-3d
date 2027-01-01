@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { exportRoughness } from '../export/materials';
 
-export const VIEW_MODES = ['shaded', 'wireframe', 'uv', 'normals', 'roughness', 'weights'] as const;
+export const VIEW_MODES = ['shaded', 'wireframe', 'uv', 'normals', 'roughness', 'weights', 'rig'] as const;
 export type ViewMode = (typeof VIEW_MODES)[number];
 
 export const VIEW_MODE_LABEL: Record<ViewMode, string> = {
@@ -19,6 +19,7 @@ export const VIEW_MODE_LABEL: Record<ViewMode, string> = {
   normals: 'Normals',
   roughness: 'Roughness',
   weights: 'Skin weights',
+  rig: 'Rig',
 };
 
 export interface ViewModeOptions {
@@ -239,7 +240,8 @@ export function isFaceDecal(m: THREE.Mesh): boolean {
  */
 export function applyViewMode(root: THREE.Object3D, mode: ViewMode, opts: ViewModeOptions = {}): () => void {
   setWeightBone(opts.bone ?? 0);
-  if (mode === 'shaded') return () => {};
+  // `rig` (Q78) keeps the shaded materials: the skeleton / face controls are separate overlays (src/ui/RigView.tsx).
+  if (mode === 'shaded' || mode === 'rig') return () => {};
   const meshes: THREE.Mesh[] = [];
   root.traverse((o) => {
     const m = o as THREE.Mesh;
